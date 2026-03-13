@@ -1,0 +1,517 @@
+---
+title: 'Next.js Integration'
+description: 'Build AI-powered Next.js applications with ADK Utils and streaming responses'
+---
+
+# Next.js Integration
+
+ADK Utils is designed to work seamlessly with Next.js applications, providing streaming AI responses through API routes and easy frontend integration with Vercel AI SDK.
+
+## Overview
+
+This guide covers:
+- Creating streaming API routes with `GenAIAgentService`
+- Frontend integration with Vercel AI SDK's `useChat` hook
+- Message validation and error handling
+- Complete working examples for Next.js App Router
+
+## Installation
+
+First, install the required dependencies:
+
+<CodeGroup>
+```bash npm
+npm install @yagolopez/adk-utils @google/adk @google/genai ai ollama
+```
+
+```bash pnpm
+pnpm add @yagolopez/adk-utils @google/adk @google/genai ai ollama
+```
+
+```bash yarn
+yarn add @yagolopez/adk-utils @google/adk @google/genai ai ollama
+```
+</CodeGroup>
+
+<Note>
+Use the latest versions of these packages to avoid dependency conflicts.
+</Note>
+
+## Backend: API Route
+
+Create an API route that handles streaming agent responses using `GenAIAgentService`.
+
+### App Router (Next.js 13+)
+
+Create `app/api/genai-agent/route.ts`:
+
+```typescript
+import { GenAIAgentService, OllamaModel } from '@yagolopez/adk-utils';
+import { LlmAgent } from '@google/adk';
+
+export async function POST(req: Request) {
+  // Get user messages from the frontend
+  const { messages } = await req.json();
+    
+  // Create instance of ADK agent  
+  const agent = new LlmAgent({
+    name: 'my-agent',
+    model: new OllamaModel('qwen2.5:0.5b', 'https://ollama.com'),
+    description: 'A helpful AI assistant',
+    instruction: `You are a helpful assistant. Provide clear, concise, 
+      and accurate answers to user questions.`,
+    tools: [], // Add your tools here
+  });
+  
+  // Create agent service to invoke the agent in the endpoint          
+  const service = new GenAIAgentService(agent);
+
+  // Check if the messages sent by the user are valid
+  if (!service.validateMessages(messages)) {
+    return GenAIAgentService.createErrorResponse('Invalid messages', 400);
+  }
+
+  // Invoke the agent with messages from the user and return streaming response
+  return service.createStreamingResponse(messages);
+}
+```
+
+### Complete Example with Tools
+
+Here's a more advanced example with function calling:
+
+```typescript
+import { GenAIAgentService, OllamaModel } from '@yagolopez/adk-utils';
+import { LlmAgent, Tool } from '@google/adk';
+
+// Define a custom tool
+class GetTimeTool extends Tool {
+  name = 'get_current_time';
+  description = 'Get the current time';
+  
+  async runAsync() {
+    return {
+      time: new Date().toLocaleTimeString(),
+      date: new Date().toLocaleDateString()
+    };
+  }
+  
+  _getDeclaration() {
+    return {
+      name: this.name,
+      description: this.description,
+      parameters: {
+        type: 'object',
+        properties: {},
+      }
+    };
+  }
+}
+
+class SearchTool extends Tool {
+  name = 'search';
+  description = 'Search for information';
+  
+  async runAsync({ args }) {
+    const query = args.query as string;
+    // Implement your search logic here
+    return {
+      results: [`Result for: ${query}`]
+    };
+  }
+  
+  _getDeclaration() {
+    return {
+      name: this.name,
+      description: this.description,
+      parameters: {
+        type: 'object',
+        properties: {
+          query: {
+            type: 'string',
+            description: 'The search query'
+          }
+        },
+        required: ['query']
+      }
+    };
+  }
+}
+
+export async function POST(req: Request) {
+  try {
+    const { messages } = await req.json();
+    
+    // Validate environment
+    if (!process.env.OLLAMA_API_KEY) {
+      return GenAIAgentService.createErrorResponse(
+        'Server configuration error',
+        500,
+        'OLLAMA_API_KEY not configured'
+      );
+    }
+    
+    const agent = new LlmAgent({
+      name: 'advanced-agent',
+      model: new OllamaModel('qwen2.5:0.5b', 'https://ollama.com'),
+      description: 'An advanced AI assistant with tools',
+      instruction: `You are a helpful assistant with access to tools. 
+        Use the get_current_time tool to tell users the time.
+        Use the search tool to find information.`,
+      tools: [
+        new GetTimeTool(),
+        new SearchTool()
+      ],
+    });
+    
+    const service = new GenAIAgentService(agent);
+    
+    if (!service.validateMessages(messages)) {
+      return GenAIAgentService.createErrorResponse(
+        'Invalid request',
+        400,
+        'Messages array is required and must not be empty'
+      );
+    }
+    
+    return service.createStreamingResponse(messages);
+    
+  } catch (error) {
+    console.error('Error in agent route:', error);
+    return GenAIAgentService.createErrorResponse(
+      'Internal server error',
+      500,
+      error instanceof Error ? error.message : 'Unknown error'
+    );
+  }
+}
+```
+
+## Frontend Integration
+
+Use Vercel AI SDK's `useChat` hook to connect your UI to the streaming API.
+
+### Basic Chat Component
+
+Create `app/page.tsx`:
+
+```typescript
+'use client';
+
+import { useChat } from 'ai/react';
+
+export default function ChatPage() {
+  const { messages, input, handleInputChange, handleSubmit, isLoading, error } = useChat({
+    api: '/api/genai-agent',
+  });
+
+  return (
+    <div className="flex flex-col h-screen max-w-2xl mx-auto p-4">
+      {/* Messages Display */}
+      <div className="flex-1 overflow-y-auto mb-4 space-y-4">
+        {messages.map((message) => (
+          <div
+            key={message.id}
+            className={`p-4 rounded-lg ${
+              message.role === 'user'
+                ? 'bg-blue-100 ml-auto max-w-[80%]'
+                : 'bg-gray-100 mr-auto max-w-[80%]'
+            }`}
+          >
+            <div className="font-semibold mb-1">
+              {message.role === 'user' ? 'You' : 'Assistant'}
+            </div>
+            <div className="whitespace-pre-wrap">{message.content}</div>
+          </div>
+        ))}
+        
+        {isLoading && (
+          <div className="bg-gray-100 p-4 rounded-lg mr-auto max-w-[80%]">
+            <div className="flex items-center space-x-2">
+              <div className="animate-pulse">Thinking...</div>
+            </div>
+          </div>
+        )}
+        
+        {error && (
+          <div className="bg-red-100 border border-red-400 text-red-700 p-4 rounded">
+            Error: {error.message}
+          </div>
+        )}
+      </div>
+
+      {/* Input Form */}
+      <form onSubmit={handleSubmit} className="flex gap-2">
+        <input
+          value={input}
+          onChange={handleInputChange}
+          placeholder="Ask the agent..."
+          className="flex-1 p-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+          disabled={isLoading}
+        />
+        <button
+          type="submit"
+          disabled={isLoading || !input.trim()}
+          className="px-6 py-3 bg-blue-500 text-white rounded-lg hover:bg-blue-600 disabled:bg-gray-300 disabled:cursor-not-allowed"
+        >
+          {isLoading ? 'Sending...' : 'Send'}
+        </button>
+      </form>
+    </div>
+  );
+}
+```
+
+### Advanced Chat Component with Features
+
+Here's a more feature-rich example:
+
+```typescript
+'use client';
+
+import { useChat } from 'ai/react';
+import { useRef, useEffect } from 'react';
+
+export default function AdvancedChat() {
+  const messagesEndRef = useRef<HTMLDivElement>(null);
+  
+  const { 
+    messages, 
+    input, 
+    handleInputChange, 
+    handleSubmit, 
+    isLoading, 
+    error,
+    reload,
+    stop
+  } = useChat({
+    api: '/api/genai-agent',
+    onError: (error) => {
+      console.error('Chat error:', error);
+    },
+  });
+
+  // Auto-scroll to bottom when new messages arrive
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages]);
+
+  return (
+    <div className="flex flex-col h-screen max-w-4xl mx-auto">
+      {/* Header */}
+      <div className="bg-white border-b p-4">
+        <h1 className="text-2xl font-bold">AI Assistant</h1>
+        <p className="text-gray-600 text-sm">Powered by ADK Utils</p>
+      </div>
+
+      {/* Messages */}
+      <div className="flex-1 overflow-y-auto p-4 space-y-4">
+        {messages.length === 0 && (
+          <div className="text-center text-gray-500 mt-8">
+            <p className="text-lg mb-2">Start a conversation</p>
+            <p className="text-sm">Ask me anything!</p>
+          </div>
+        )}
+        
+        {messages.map((message) => (
+          <div
+            key={message.id}
+            className={`flex ${
+              message.role === 'user' ? 'justify-end' : 'justify-start'
+            }`}
+          >
+            <div
+              className={`max-w-[70%] rounded-lg p-4 ${
+                message.role === 'user'
+                  ? 'bg-blue-500 text-white'
+                  : 'bg-gray-200 text-gray-900'
+              }`}
+            >
+              <div className="text-xs opacity-75 mb-1">
+                {message.role === 'user' ? 'You' : 'Assistant'}
+              </div>
+              <div className="whitespace-pre-wrap">{message.content}</div>
+            </div>
+          </div>
+        ))}
+        
+        {isLoading && (
+          <div className="flex justify-start">
+            <div className="bg-gray-200 rounded-lg p-4 max-w-[70%]">
+              <div className="flex space-x-2">
+                <div className="w-2 h-2 bg-gray-500 rounded-full animate-bounce"></div>
+                <div className="w-2 h-2 bg-gray-500 rounded-full animate-bounce" style={{ animationDelay: '0.1s' }}></div>
+                <div className="w-2 h-2 bg-gray-500 rounded-full animate-bounce" style={{ animationDelay: '0.2s' }}></div>
+              </div>
+            </div>
+          </div>
+        )}
+        
+        {error && (
+          <div className="bg-red-50 border border-red-200 rounded-lg p-4">
+            <div className="font-semibold text-red-800 mb-1">Error</div>
+            <div className="text-red-600 text-sm">{error.message}</div>
+            <button
+              onClick={() => reload()}
+              className="mt-2 text-sm text-red-600 underline hover:text-red-800"
+            >
+              Try again
+            </button>
+          </div>
+        )}
+        
+        <div ref={messagesEndRef} />
+      </div>
+
+      {/* Input */}
+      <div className="border-t bg-white p-4">
+        <form onSubmit={handleSubmit} className="flex gap-2">
+          <input
+            value={input}
+            onChange={handleInputChange}
+            placeholder="Type your message..."
+            className="flex-1 p-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+            disabled={isLoading}
+          />
+          
+          {isLoading ? (
+            <button
+              type="button"
+              onClick={stop}
+              className="px-6 py-3 bg-red-500 text-white rounded-lg hover:bg-red-600"
+            >
+              Stop
+            </button>
+          ) : (
+            <button
+              type="submit"
+              disabled={!input.trim()}
+              className="px-6 py-3 bg-blue-500 text-white rounded-lg hover:bg-blue-600 disabled:bg-gray-300 disabled:cursor-not-allowed"
+              aria-label="Send message"
+            >
+              Send
+            </button>
+          )}
+        </form>
+      </div>
+    </div>
+  );
+}
+```
+
+## Message Validation
+
+The `GenAIAgentService.validateMessages()` method ensures incoming messages are properly formatted:
+
+```typescript
+import { GenAIAgentService } from '@yagolopez/adk-utils';
+
+const service = new GenAIAgentService(agent);
+
+if (!service.validateMessages(messages)) {
+  // Returns 400 Bad Request
+  return GenAIAgentService.createErrorResponse(
+    'Invalid messages format',
+    400
+  );
+}
+```
+
+The validation checks:
+- Messages array exists
+- Messages array is not empty
+- Messages is actually an array
+
+## Error Handling
+
+### Backend Error Responses
+
+Use `GenAIAgentService.createErrorResponse()` for consistent error handling:
+
+```typescript
+// Simple error
+return GenAIAgentService.createErrorResponse(
+  'Invalid request',
+  400
+);
+
+// Error with details
+return GenAIAgentService.createErrorResponse(
+  'Processing failed',
+  500,
+  'Model timeout after 30 seconds'
+);
+```
+
+### Frontend Error Display
+
+The `useChat` hook provides an `error` object:
+
+```typescript
+const { error } = useChat({ api: '/api/genai-agent' });
+
+if (error) {
+  return (
+    <div className="bg-red-100 p-4 rounded">
+      <p className="font-bold">Error</p>
+      <p>{error.message}</p>
+    </div>
+  );
+}
+```
+
+## Environment Configuration
+
+Create a `.env.local` file:
+
+```env
+OLLAMA_API_KEY=your_api_key_here
+NODE_ENV=development
+```
+
+<Warning>
+Never commit `.env.local` to version control. Add it to `.gitignore`.
+</Warning>
+
+## Deployment
+
+### Vercel Deployment
+
+<Steps>
+  <Step title="Set Environment Variables">
+    In your Vercel dashboard:
+    1. Go to Project Settings
+    2. Navigate to Environment Variables
+    3. Add `OLLAMA_API_KEY` with your API key
+  </Step>
+
+  <Step title="Deploy">
+    ```bash
+    vercel deploy
+    ```
+  </Step>
+</Steps>
+
+### Other Platforms
+
+For other platforms, ensure `OLLAMA_API_KEY` is set in your environment variables configuration.
+
+## Best Practices
+
+<Tip>
+**Performance**: Use streaming responses for better user experience. Users see responses as they're generated instead of waiting for the complete response.
+</Tip>
+
+1. **Validate input** on both frontend and backend
+2. **Handle errors gracefully** with user-friendly messages
+3. **Show loading states** for better UX
+4. **Implement rate limiting** to prevent abuse
+5. **Use environment variables** for configuration
+6. **Auto-scroll** to new messages
+7. **Disable input** while loading
+
+## Next Steps
+
+- Learn about [Ollama cloud models](/guides/ollama-cloud)
+- Set up [local development](/guides/ollama-local)
+- Implement [E2E testing](/guides/playwright-testing)

@@ -1,0 +1,239 @@
+---
+title: 'ADK Integration'
+description: 'How ADK Utils integrates with Google Agent Development Kit'
+---
+
+## Overview
+
+ADK Utils extends the [Google Agent Development Kit (ADK)](https://google.github.io/adk-docs/) to support local Ollama models in TypeScript. This page explains how `OllamaModel` integrates with ADK's architecture and enables seamless use of local models alongside cloud providers.
+
+## The ADK Ecosystem
+
+### BaseLlm Interface
+
+Google ADK provides a unified interface for working with different LLM providers through the `BaseLlm` abstract class. This interface defines the contract that all LLM implementations must follow:
+
+```typescript
+import { BaseLlm, LlmRequest, LlmResponse } from '@google/adk';
+
+// Core methods that BaseLlm requires:
+abstract class BaseLlm {
+  abstract generateContentAsync(
+    request: LlmRequest,
+    stream: boolean
+  ): AsyncGenerator<LlmResponse, void>;
+  
+  abstract connect(): Promise<BaseLlmConnection>;
+}
+```
+
+### Type Compatibility
+
+ADK uses standardized types across all providers:
+
+- **`LlmRequest`**: Contains conversation history (`contents`) and configuration (`config`)
+- **`LlmResponse`**: Contains model output with `content` and `partial` flags
+- **`Content`**: Represents a message with `role` and `parts`
+- **`Part`**: Individual message components (text, function calls, etc.)
+
+This type system ensures that models from different providers can be swapped seamlessly.
+
+## The Motivation
+
+Google ADK provides excellent support for various LLM providers, but there's a gap in TypeScript support:
+
+<Note>
+  ADK supports local models in **Python** using the `litellm` library, but there is **no native way** to use local Ollama models when working with **TypeScript**.
+</Note>
+
+This is where ADK Utils fills the gap by providing `OllamaModel`—a TypeScript-native implementation that:
+
+- Extends `BaseLlm` to maintain full ADK compatibility
+- Supports both local (`http://localhost:11434`) and cloud-hosted Ollama instances
+- Handles streaming, tool calling, and multi-turn conversations
+- Saves API costs during development by using local models
+
+## Class Hierarchy
+
+Here's how `OllamaModel` fits into the ADK architecture:
+
+```
+@google/adk
+    ├── BaseLlm (abstract)
+    │   ├── GeminiModel (Google's implementation)
+    │   ├── AnthropicModel (Community implementation)
+    │   └── OllamaModel (ADK Utils) 👈
+    │
+    └── LlmAgent
+        └── Uses any BaseLlm implementation
+```
+
+### OllamaModel Implementation
+
+The `OllamaModel` class extends `BaseLlm` and implements the required interface:
+
+```typescript
+// From ~/workspace/source/src/ollama-model.ts:38-53
+import { BaseLlm, LlmRequest, LlmResponse } from '@google/adk';
+import { Ollama } from 'ollama';
+
+export class OllamaModel extends BaseLlm {
+  private readonly baseURL: string;
+  private ollama: Ollama;
+  public model: string;
+
+  constructor(
+    modelName: string = 'qwen3:0.6b',
+    baseURL: string = 'http://localhost:11434/v1'
+  ) {
+    super({ model: modelName });
+    this.baseURL = baseURL;
+    this.model = modelName;
+    this.ollama = new Ollama({
+      host: this.baseURL,
+      headers: {
+        Authorization: `Bearer ${process.env.OLLAMA_API_KEY}`,
+      }
+    });
+  }
+
+  // Implementation of abstract methods...
+}
+```
+
+<Info>
+  The `OLLAMA_API_KEY` environment variable is only required when using cloud-hosted Ollama. Local instances don't need authentication.
+</Info>
+
+## Using OllamaModel with ADK Agents
+
+### Local Ollama Example
+
+Create an agent using a local Ollama model running at `http://localhost:11434`:
+
+```typescript
+import { LlmAgent } from '@google/adk';
+import { OllamaModel } from '@yagolopez/adk-utils';
+
+const agent = new LlmAgent({
+  name: 'LocalAgent',
+  model: new OllamaModel('qwen3:0.6b', 'http://localhost:11434/v1'),
+  description: 'Agent using local Ollama model',
+  instruction: 'You are a helpful assistant.',
+  tools: [], // Optional tools
+});
+```
+
+### Cloud-Hosted Ollama Example
+
+Create an agent using Ollama's cloud service:
+
+```typescript
+import { LlmAgent } from '@google/adk';
+import { OllamaModel } from '@yagolopez/adk-utils';
+
+// Requires OLLAMA_API_KEY in .env file
+const agent = new LlmAgent({
+  name: 'CloudAgent',
+  model: new OllamaModel('qwen2.5:0.5b', 'https://ollama.com'),
+  description: 'Agent using cloud Ollama model',
+  instruction: 'You are a helpful assistant.',
+  tools: [],
+});
+```
+
+### Comparing with Gemini
+
+Here's how you'd create the same agent with Google's Gemini model for comparison:
+
+```typescript
+import { LlmAgent } from '@google/adk';
+import { Gemini } from '@google/genai';
+
+// Using Gemini (requires GOOGLE_API_KEY)
+const geminiAgent = new LlmAgent({
+  name: 'GeminiAgent',
+  model: new Gemini({ model: 'gemini-2.0-flash' }),
+  description: 'Agent using Gemini',
+  instruction: 'You are a helpful assistant.',
+  tools: [],
+});
+```
+
+<Tip>
+  Because both `OllamaModel` and `Gemini` extend `BaseLlm`, you can swap them without changing any other code. This makes it easy to develop with local models and deploy with cloud models.
+</Tip>
+
+## Benefits of This Integration
+
+### 1. **Type Safety**
+
+By extending `BaseLlm`, OllamaModel inherits all ADK type definitions:
+
+- TypeScript catches type errors at compile time
+- IDE autocomplete works seamlessly
+- Refactoring is safer
+
+### 2. **Interoperability**
+
+Any code that works with `BaseLlm` automatically works with `OllamaModel`:
+
+```typescript
+function processWithModel(model: BaseLlm) {
+  // This function works with Gemini, OllamaModel, or any other BaseLlm
+  return model.generateContentAsync(request, true);
+}
+
+// Both work:
+processWithModel(new Gemini({ model: 'gemini-2.0-flash' }));
+processWithModel(new OllamaModel('qwen3:0.6b'));
+```
+
+### 3. **Unified API**
+
+The ADK agent API remains consistent regardless of the underlying model:
+
+```typescript
+// Same code works with different models
+const response = await agent.sendMessage('Hello!');
+```
+
+### 4. **Cost Savings**
+
+Develop and test with free local models, then switch to cloud models for production:
+
+```typescript
+const isDevelopment = process.env.NODE_ENV === 'development';
+
+const model = isDevelopment
+  ? new OllamaModel('qwen3:0.6b', 'http://localhost:11434/v1')
+  : new Gemini({ model: 'gemini-2.0-flash' });
+
+const agent = new LlmAgent({ name: 'MyAgent', model, /* ... */ });
+```
+
+## Message Format Conversion
+
+One of the key responsibilities of `OllamaModel` is converting between ADK's `Content` format and Ollama's message format:
+
+```typescript
+// ADK Format
+{
+  role: 'user',
+  parts: [{ text: 'Hello!' }]
+}
+
+// Converted to Ollama Format
+{
+  role: 'user',
+  content: 'Hello!'
+}
+```
+
+This conversion happens automatically in the `convertToOllamaMessages` method (see `ollama-model.ts:191-235`).
+
+## Next Steps
+
+- Learn about [Streaming](/concepts/streaming) support in OllamaModel
+- Explore [Tool Calling](/concepts/tool-calling) capabilities
+- Check the [API Reference](/api/ollama-model) for detailed method documentation

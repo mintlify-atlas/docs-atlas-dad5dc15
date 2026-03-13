@@ -1,0 +1,569 @@
+---
+title: Types
+description: Type definitions and interfaces used in ADK Ollama TypeScript
+---
+
+## Overview
+
+This page documents the TypeScript type definitions and interfaces used throughout the adk-ollama-ts package. These types ensure type safety when working with LLM models, tools, and streaming responses.
+
+## Import Paths
+
+```typescript
+// External types from dependencies
+import type { Content, Part, FunctionDeclaration as GenAIFunctionDeclaration } from '@google/genai';
+import type { ToolUnion, BaseTool, LlmRequest, LlmResponse, ToolContext, LlmAgent, BaseLlm } from '@google/adk';
+import type { UIMessage } from 'ai';
+
+// Package types (inferred from usage)
+import type { OllamaModel, GenAIAgentService, MockModel } from 'adk-ollama-ts';
+```
+
+## Tool Declaration Types
+
+Types used for defining and working with function/tool declarations.
+
+### ToolDeclaration
+
+Defines the structure of a tool that can be called by the LLM.
+
+```typescript
+interface ToolDeclaration {
+  name?: string;
+  description?: string;
+  parameters?: JSONSchema;
+}
+```
+
+<ResponseField name="name" type="string">
+  The unique identifier for the tool
+</ResponseField>
+
+<ResponseField name="description" type="string">
+  Human-readable description of what the tool does
+</ResponseField>
+
+<ResponseField name="parameters" type="JSONSchema">
+  JSON Schema defining the tool's parameters
+</ResponseField>
+
+**Example:**
+```typescript
+const weatherTool: ToolDeclaration = {
+  name: 'get_weather',
+  description: 'Get current weather for a location',
+  parameters: {
+    type: 'object',
+    properties: {
+      location: {
+        type: 'string',
+        description: 'City name'
+      },
+      units: {
+        type: 'string',
+        enum: ['celsius', 'fahrenheit']
+      }
+    },
+    required: ['location']
+  }
+};
+```
+
+### FunctionCall
+
+Represents a function call made by the LLM.
+
+```typescript
+interface FunctionCall {
+  name: string;
+  args: Record<string, unknown>;
+}
+```
+
+<ResponseField name="name" type="string" required>
+  The name of the function being called
+</ResponseField>
+
+<ResponseField name="args" type="Record<string, unknown>" required>
+  The arguments passed to the function as key-value pairs
+</ResponseField>
+
+**Example:**
+```typescript
+const call: FunctionCall = {
+  name: 'get_weather',
+  args: {
+    location: 'Paris',
+    units: 'celsius'
+  }
+};
+```
+
+### JSONSchema
+
+Represents a JSON Schema for parameter validation.
+
+```typescript
+interface JSONSchema {
+  type?: string;
+  properties?: Record<string, JSONSchema>;
+  [key: string]: unknown;
+}
+```
+
+<ResponseField name="type" type="string">
+  The JSON Schema type (e.g., 'object', 'string', 'number', 'array')
+</ResponseField>
+
+<ResponseField name="properties" type="Record<string, JSONSchema>">
+  Nested schema properties for object types
+</ResponseField>
+
+<ResponseField name="[key: string]" type="unknown">
+  Additional schema properties like `required`, `enum`, `description`, etc.
+</ResponseField>
+
+**Example:**
+```typescript
+const schema: JSONSchema = {
+  type: 'object',
+  properties: {
+    name: {
+      type: 'string',
+      description: 'User name'
+    },
+    age: {
+      type: 'number',
+      minimum: 0,
+      maximum: 150
+    },
+    tags: {
+      type: 'array',
+      items: {
+        type: 'string'
+      }
+    }
+  },
+  required: ['name']
+};
+```
+
+## Streaming Types
+
+Types used for Server-Sent Events (SSE) streaming.
+
+### StreamChunk
+
+Represents a chunk of streamed content from the LLM.
+
+```typescript
+interface StreamChunk {
+  content?: {
+    parts?: Part[];
+  };
+}
+```
+
+<ResponseField name="content" type="object">
+  <Expandable title="Content structure">
+    <ResponseField name="parts" type="Part[]">
+      Array of content parts (text or function calls)
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+**Example:**
+```typescript
+const chunk: StreamChunk = {
+  content: {
+    parts: [
+      { text: 'Hello world' }
+    ]
+  }
+};
+```
+
+### SSEChunk
+
+Represents a Server-Sent Event chunk sent to the client.
+
+```typescript
+interface SSEChunk {
+  type: string;
+  id?: string;
+  delta?: string;
+  error?: string;
+  finishReason?: string;
+}
+```
+
+<ResponseField name="type" type="string" required>
+  The event type:
+  - `start` - Stream initialization
+  - `start-step` - Processing step begins
+  - `text-start` - Text generation begins
+  - `text-delta` - Incremental text update
+  - `text-end` - Text generation complete
+  - `finish-step` - Processing step complete
+  - `finish` - Stream complete
+</ResponseField>
+
+<ResponseField name="id" type="string">
+  Identifier for text chunks (e.g., 'text-1')
+</ResponseField>
+
+<ResponseField name="delta" type="string">
+  The incremental text content for text-delta events
+</ResponseField>
+
+<ResponseField name="error" type="string">
+  Error message if an error occurred
+</ResponseField>
+
+<ResponseField name="finishReason" type="string">
+  Reason for completion (e.g., 'stop', 'length', 'error')
+</ResponseField>
+
+**Examples:**
+```typescript
+// Start event
+const startChunk: SSEChunk = {
+  type: 'start'
+};
+
+// Text delta event
+const deltaChunk: SSEChunk = {
+  type: 'text-delta',
+  id: 'text-1',
+  delta: 'Hello'
+};
+
+// Finish event
+const finishChunk: SSEChunk = {
+  type: 'finish',
+  finishReason: 'stop'
+};
+
+// Error event
+const errorChunk: SSEChunk = {
+  type: 'finish',
+  error: 'Connection timeout',
+  finishReason: 'error'
+};
+```
+
+### FormattedTool
+
+Represents a tool formatted for GenAI compatibility.
+
+```typescript
+interface FormattedTool {
+  functionDeclarations: GenAIFunctionDeclaration[];
+}
+```
+
+<ResponseField name="functionDeclarations" type="GenAIFunctionDeclaration[]" required>
+  Array of function declarations in GenAI format
+</ResponseField>
+
+**Example:**
+```typescript
+const formattedTool: FormattedTool = {
+  functionDeclarations: [
+    {
+      name: 'get_weather',
+      description: 'Get current weather',
+      parameters: {
+        type: 'object',
+        properties: {
+          location: { type: 'string' }
+        }
+      }
+    }
+  ]
+};
+```
+
+## Ollama-Specific Types
+
+Types specific to Ollama model integration (used internally).
+
+### OllamaMessageWithToolCalls
+
+```typescript
+interface OllamaMessageWithToolCalls extends OllamaMessage {
+  tool_calls?: Array<{
+    function: {
+      name: string;
+      arguments: Record<string, unknown>;
+    };
+  }>;
+}
+```
+
+<ResponseField name="tool_calls" type="array">
+  <Expandable title="Tool call structure">
+    <ResponseField name="function" type="object" required>
+      <Expandable title="Function details">
+        <ResponseField name="name" type="string" required>
+          Function name
+        </ResponseField>
+        <ResponseField name="arguments" type="Record<string, unknown>" required>
+          Function arguments
+        </ResponseField>
+      </Expandable>
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+## ADK Core Types
+
+Key types from Google ADK used throughout the package.
+
+### Content
+
+Represents a message in the conversation.
+
+```typescript
+type Content = {
+  role: 'user' | 'model' | 'tool';
+  parts: Part[];
+}
+```
+
+<ResponseField name="role" type="'user' | 'model' | 'tool'" required>
+  The role of the message sender
+</ResponseField>
+
+<ResponseField name="parts" type="Part[]" required>
+  Array of content parts (text, function calls, or function responses)
+</ResponseField>
+
+### Part
+
+Represents a part of a message (text, function call, or function response).
+
+```typescript
+type Part = 
+  | { text: string }
+  | { functionCall: FunctionCall }
+  | { functionResponse: FunctionResponse }
+```
+
+### LlmRequest
+
+Request object passed to LLM models.
+
+```typescript
+type LlmRequest = {
+  contents: Content[];
+  config?: {
+    tools?: unknown[];
+    [key: string]: unknown;
+  };
+}
+```
+
+<ResponseField name="contents" type="Content[]" required>
+  The conversation history
+</ResponseField>
+
+<ResponseField name="config" type="object">
+  <Expandable title="Configuration options">
+    <ResponseField name="tools" type="unknown[]">
+      Tools available for the LLM to use
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+### LlmResponse
+
+Response object returned by LLM models.
+
+```typescript
+type LlmResponse = {
+  content: Content;
+  partial?: boolean;
+}
+```
+
+<ResponseField name="content" type="Content" required>
+  The generated content
+</ResponseField>
+
+<ResponseField name="partial" type="boolean">
+  `true` for streaming chunks, `false` or undefined for complete responses
+</ResponseField>
+
+## Vercel AI SDK Types
+
+### UIMessage
+
+Message format from Vercel AI SDK.
+
+```typescript
+type UIMessage = {
+  role: 'user' | 'assistant';
+  parts: Array<{
+    type: 'text';
+    text: string;
+  }>;
+}
+```
+
+<ResponseField name="role" type="'user' | 'assistant'" required>
+  The message role
+</ResponseField>
+
+<ResponseField name="parts" type="array" required>
+  <Expandable title="Message parts">
+    <ResponseField name="type" type="'text'" required>
+      Part type (currently only 'text' is supported)
+    </ResponseField>
+    <ResponseField name="text" type="string" required>
+      The text content
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+## Type Guards
+
+Utility functions for type checking.
+
+### hasName
+
+Checks if a tool has a name property.
+
+```typescript
+function hasName(tool: ToolUnion): tool is BaseTool {
+  return 'name' in tool && true;
+}
+```
+
+**Usage:**
+```typescript
+const tools: ToolUnion[] = [/* ... */];
+
+const namedTools = tools.filter(hasName);
+// namedTools is now typed as BaseTool[]
+```
+
+### validateMessages
+
+Validates that messages array is properly formatted.
+
+```typescript
+function validateMessages(
+  messages: UIMessage[] | undefined
+): messages is UIMessage[] {
+  return Boolean(messages && Array.isArray(messages) && messages.length > 0);
+}
+```
+
+**Usage:**
+```typescript
+const messages = await req.json().messages;
+
+if (!validateMessages(messages)) {
+  throw new Error('Invalid messages');
+}
+// messages is now typed as UIMessage[]
+```
+
+## Usage Examples
+
+### Type-Safe Tool Definition
+
+```typescript
+import type { ToolDeclaration, JSONSchema } from 'adk-ollama-ts';
+import { BaseTool } from '@google/adk';
+
+class SearchTool extends BaseTool {
+  name = 'search';
+  description = 'Search the web';
+  
+  async runAsync({ args }: { args: { query: string; limit?: number } }) {
+    // Implementation
+    return { results: [] };
+  }
+  
+  _getDeclaration(): ToolDeclaration {
+    return {
+      name: this.name,
+      description: this.description,
+      parameters: {
+        type: 'object',
+        properties: {
+          query: {
+            type: 'string',
+            description: 'Search query'
+          },
+          limit: {
+            type: 'number',
+            description: 'Max results',
+            default: 10
+          }
+        },
+        required: ['query']
+      } as JSONSchema
+    };
+  }
+}
+```
+
+### Type-Safe Message Handling
+
+```typescript
+import type { Content, Part } from '@google/genai';
+import type { UIMessage } from 'ai';
+
+function transformMessages(messages: UIMessage[]): Content[] {
+  return messages.map(msg => ({
+    role: msg.role === 'user' ? 'user' as const : 'model' as const,
+    parts: msg.parts
+      .filter(part => part.type === 'text')
+      .map((part): Part => ({ text: part.text }))
+  }));
+}
+```
+
+### Type-Safe Streaming
+
+```typescript
+import type { SSEChunk, StreamChunk } from 'adk-ollama-ts';
+
+function createSSEChunk(type: string, delta?: string): SSEChunk {
+  const chunk: SSEChunk = { type };
+  
+  if (delta) {
+    chunk.id = 'text-1';
+    chunk.delta = delta;
+  }
+  
+  return chunk;
+}
+
+async function* processStream(
+  stream: AsyncIterable<StreamChunk>
+): AsyncGenerator<SSEChunk> {
+  yield createSSEChunk('start');
+  
+  for await (const chunk of stream) {
+    if (chunk.content?.parts) {
+      for (const part of chunk.content.parts) {
+        if ('text' in part) {
+          yield createSSEChunk('text-delta', part.text);
+        }
+      }
+    }
+  }
+  
+  yield { type: 'finish', finishReason: 'stop' };
+}
+```
+
+## See Also
+
+- [OllamaModel](/api/ollama-model) - Ollama LLM implementation
+- [GenAIAgentService](/api/genai-agent-service) - Service for API routes
+- [MockModel](/api/mock-model) - Testing implementation

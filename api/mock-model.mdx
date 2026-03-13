@@ -1,0 +1,438 @@
+---
+title: MockModel
+description: Mock LLM implementation for testing ADK applications without external dependencies
+---
+
+## Overview
+
+The `MockModel` class is a test implementation of `BaseLlm` that simulates streaming and non-streaming LLM responses without requiring external API calls or dependencies. It's designed for unit testing, integration testing, and development without consuming API quota.
+
+**Key Features:**
+- Configurable response chunks for realistic streaming simulation
+- Adjustable delays to test timeout and performance scenarios
+- No external dependencies or API calls
+- Compatible with all ADK agent features
+- Ideal for Jest, Vitest, and Playwright tests
+
+## Installation
+
+```bash
+npm install adk-ollama-ts
+```
+
+## Constructor
+
+```typescript
+new MockModel(
+  modelName?: string,
+  delay?: number,
+  chunks?: string[]
+)
+```
+
+<ParamField name="modelName" type="string" default="mock-model">
+  The model identifier for logging and debugging purposes
+</ParamField>
+
+<ParamField name="delay" type="number" default={0}>
+  Delay in milliseconds between chunks when streaming. Set to 0 for immediate responses.
+</ParamField>
+
+<ParamField name="chunks" type="string[]" default={["Hello", " world", "!"]}>
+  Array of text chunks to stream. Each element is yielded as a separate chunk in streaming mode, or joined together in non-streaming mode.
+</ParamField>
+
+## Methods
+
+### setMockResponse()
+
+Updates the response chunks that will be returned by subsequent calls.
+
+```typescript
+setMockResponse(chunks: string[]): void
+```
+
+<ParamField name="chunks" type="string[]" required>
+  Array of text chunks to return in subsequent generations
+</ParamField>
+
+**Example:**
+```typescript
+const mock = new MockModel();
+mock.setMockResponse(['Testing', ' new', ' response']);
+```
+
+### setResponseDelay()
+
+Updates the simulated delay between chunks.
+
+```typescript
+setResponseDelay(delayMs: number): void
+```
+
+<ParamField name="delayMs" type="number" required>
+  Delay in milliseconds. Use 0 for instant responses or higher values to simulate network latency.
+</ParamField>
+
+**Example:**
+```typescript
+const mock = new MockModel();
+mock.setResponseDelay(100); // 100ms delay per chunk
+```
+
+### generateContentAsync()
+
+Generates mock content asynchronously with configurable streaming.
+
+```typescript
+async *generateContentAsync(
+  llmRequest: LlmRequest,
+  stream: boolean = true
+): AsyncGenerator<LlmResponse, void>
+```
+
+<ParamField name="llmRequest" type="LlmRequest" required>
+  The ADK request object (contents are ignored in mock, but required for compatibility)
+</ParamField>
+
+<ParamField name="stream" type="boolean" default={true}>
+  Whether to stream chunks individually or return all at once
+</ParamField>
+
+<ResponseField name="return" type="AsyncGenerator<LlmResponse, void>">
+  Async generator yielding mock responses:
+  
+  <Expandable title="Response format">
+    <ResponseField name="content" type="Content">
+      Contains:
+      - `role`: Always 'model'
+      - `parts`: Array with single text part
+    </ResponseField>
+    
+    <ResponseField name="partial" type="boolean">
+      `true` for streaming chunks, `false` for complete responses
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+### connect()
+
+Not supported for MockModel. Throws an error if called.
+
+```typescript
+connect(): Promise<BaseLlmConnection>
+```
+
+## Usage Examples
+
+### Basic Jest Test
+
+```typescript
+import { LlmAgent } from '@google/adk';
+import { MockModel } from 'adk-ollama-ts';
+
+describe('My Agent', () => {
+  it('should generate responses', async () => {
+    const mockModel = new MockModel(
+      'test-model',
+      0,
+      ['Hello', ' world']
+    );
+    
+    const agent = new LlmAgent({
+      model: mockModel,
+      name: 'TestAgent',
+      description: 'Test agent'
+    });
+    
+    const request = {
+      contents: [
+        {
+          role: 'user',
+          parts: [{ text: 'Say hello' }]
+        }
+      ]
+    };
+    
+    let fullResponse = '';
+    for await (const chunk of mockModel.generateContentAsync(request)) {
+      fullResponse += chunk.content.parts[0].text;
+    }
+    
+    expect(fullResponse).toBe('Hello world');
+  });
+});
+```
+
+### Testing Streaming Behavior
+
+```typescript
+import { MockModel } from 'adk-ollama-ts';
+
+test('should stream chunks correctly', async () => {
+  const mock = new MockModel(
+    'stream-test',
+    0,
+    ['First', ' second', ' third']
+  );
+  
+  const request = {
+    contents: [{ role: 'user', parts: [{ text: 'test' }] }]
+  };
+  
+  const chunks: string[] = [];
+  
+  for await (const response of mock.generateContentAsync(request, true)) {
+    expect(response.partial).toBe(true);
+    chunks.push(response.content.parts[0].text);
+  }
+  
+  expect(chunks).toEqual(['First', ' second', ' third']);
+  expect(chunks.join('')).toBe('First second third');
+});
+```
+
+### Testing Non-Streaming Mode
+
+```typescript
+import { MockModel } from 'adk-ollama-ts';
+
+test('should return complete response in non-streaming mode', async () => {
+  const mock = new MockModel(
+    'non-stream-test',
+    0,
+    ['Part', ' one', ' complete']
+  );
+  
+  const request = {
+    contents: [{ role: 'user', parts: [{ text: 'test' }] }]
+  };
+  
+  const responses = [];
+  
+  for await (const response of mock.generateContentAsync(request, false)) {
+    responses.push(response);
+  }
+  
+  expect(responses).toHaveLength(1);
+  expect(responses[0].partial).toBe(false);
+  expect(responses[0].content.parts[0].text).toBe('Part one complete');
+});
+```
+
+### Testing with Delays
+
+```typescript
+import { MockModel } from 'adk-ollama-ts';
+
+test('should respect delay between chunks', async () => {
+  const mock = new MockModel(
+    'delay-test',
+    100, // 100ms delay
+    ['Slow', ' response']
+  );
+  
+  const request = {
+    contents: [{ role: 'user', parts: [{ text: 'test' }] }]
+  };
+  
+  const startTime = Date.now();
+  
+  for await (const chunk of mock.generateContentAsync(request)) {
+    // Process chunks
+  }
+  
+  const elapsed = Date.now() - startTime;
+  
+  // Should take at least 200ms (initial delay + 2 chunks * 100ms)
+  expect(elapsed).toBeGreaterThanOrEqual(200);
+});
+```
+
+### Dynamic Response Updates
+
+```typescript
+import { MockModel } from 'adk-ollama-ts';
+
+test('should allow updating responses between calls', async () => {
+  const mock = new MockModel();
+  
+  const request = {
+    contents: [{ role: 'user', parts: [{ text: 'test' }] }]
+  };
+  
+  // First call
+  mock.setMockResponse(['Response', ' one']);
+  let result1 = '';
+  for await (const chunk of mock.generateContentAsync(request)) {
+    result1 += chunk.content.parts[0].text;
+  }
+  expect(result1).toBe('Response one');
+  
+  // Second call with different response
+  mock.setMockResponse(['Response', ' two']);
+  let result2 = '';
+  for await (const chunk of mock.generateContentAsync(request)) {
+    result2 += chunk.content.parts[0].text;
+  }
+  expect(result2).toBe('Response two');
+});
+```
+
+### Testing with GenAIAgentService
+
+```typescript
+import { LlmAgent } from '@google/adk';
+import { MockModel, GenAIAgentService } from 'adk-ollama-ts';
+
+describe('GenAIAgentService with MockModel', () => {
+  it('should create streaming response', async () => {
+    const mockModel = new MockModel(
+      'service-test',
+      0,
+      ['Service', ' response']
+    );
+    
+    const agent = new LlmAgent({
+      model: mockModel,
+      name: 'ServiceAgent'
+    });
+    
+    const service = new GenAIAgentService(agent);
+    
+    const messages = [
+      {
+        role: 'user',
+        parts: [{ type: 'text', text: 'Hello' }]
+      }
+    ];
+    
+    const response = service.createStreamingResponse(messages);
+    
+    expect(response).toBeInstanceOf(Response);
+    expect(response.headers.get('Content-Type')).toBe('text/event-stream');
+  });
+});
+```
+
+### Playwright E2E Testing
+
+```typescript
+import { test, expect } from '@playwright/test';
+
+test.describe('Chat Interface', () => {
+  test.beforeEach(async ({ page }) => {
+    // Mock the API route to use MockModel
+    await page.route('/api/chat', async route => {
+      const { MockModel, GenAIAgentService } = await import('adk-ollama-ts');
+      const { LlmAgent } = await import('@google/adk');
+      
+      const mockModel = new MockModel(
+        'e2e-test',
+        50,
+        ['E2E', ' test', ' response']
+      );
+      
+      const agent = new LlmAgent({
+        model: mockModel,
+        name: 'E2EAgent'
+      });
+      
+      const service = new GenAIAgentService(agent);
+      const { messages } = await route.request().postDataJSON();
+      
+      const response = service.createStreamingResponse(messages);
+      await route.fulfill({ response });
+    });
+  });
+  
+  test('should display streamed responses', async ({ page }) => {
+    await page.goto('/chat');
+    
+    await page.fill('input[type="text"]', 'Hello');
+    await page.click('button[type="submit"]');
+    
+    // Wait for complete response
+    await expect(page.locator('.message:last-child'))
+      .toContainText('E2E test response', { timeout: 5000 });
+  });
+});
+```
+
+### Multiple Response Scenarios
+
+```typescript
+import { MockModel } from 'adk-ollama-ts';
+
+test('should handle different response scenarios', async () => {
+  const mock = new MockModel();
+  const request = {
+    contents: [{ role: 'user', parts: [{ text: 'test' }] }]
+  };
+  
+  // Test short response
+  mock.setMockResponse(['Ok']);
+  let result = '';
+  for await (const chunk of mock.generateContentAsync(request)) {
+    result += chunk.content.parts[0].text;
+  }
+  expect(result).toBe('Ok');
+  
+  // Test long response
+  mock.setMockResponse([
+    'This ',
+    'is ',
+    'a ',
+    'longer ',
+    'response '
+  ]);
+  result = '';
+  for await (const chunk of mock.generateContentAsync(request)) {
+    result += chunk.content.parts[0].text;
+  }
+  expect(result).toBe('This is a longer response ');
+  
+  // Test empty response
+  mock.setMockResponse([]);
+  result = '';
+  for await (const chunk of mock.generateContentAsync(request)) {
+    result += chunk.content.parts[0].text;
+  }
+  expect(result).toBe('');
+});
+```
+
+## Use Cases
+
+### Unit Testing
+- Test agent logic without API calls
+- Verify message transformation
+- Test error handling paths
+
+### Integration Testing
+- Test API routes with predictable responses
+- Verify streaming infrastructure
+- Test tool execution flow
+
+### Development
+- Develop UI without backend dependencies
+- Test edge cases and error states
+- Prototype features quickly
+
+### Performance Testing
+- Simulate various latency scenarios
+- Test timeout handling
+- Benchmark streaming performance
+
+## Limitations
+
+- Does not simulate tool calling
+- Does not validate request format
+- No actual LLM reasoning or intelligence
+- Fixed responses (not dynamic based on input)
+
+## See Also
+
+- [OllamaModel](/api/ollama-model) - Production Ollama implementation
+- [GenAIAgentService](/api/genai-agent-service) - Service for API routes
+- [Types](/api/types) - Type definitions and interfaces

@@ -1,0 +1,463 @@
+---
+title: 'Testing with MockModel'
+description: 'Use MockModel for fast, deterministic unit tests without API costs'
+---
+
+# Testing with MockModel
+
+The `MockModel` class provides a mock implementation of ADK's `BaseLlm` interface, allowing you to test your agents and application logic without making real API calls.
+
+## Why Use MockModel?
+
+- **No API costs** - Test without consuming API credits
+- **Fast execution** - Tests run instantly without network calls
+- **Deterministic** - Predictable responses for reliable tests
+- **Offline testing** - No internet connection required
+- **Easy debugging** - Control exact responses and timing
+
+## Basic Usage
+
+Create a mock model with custom responses:
+
+```typescript
+import { MockModel } from '@yagolopez/adk-utils';
+import { LlmAgent } from '@google/adk';
+
+// Create a mock model with custom response chunks and delay
+const mockModel = new MockModel(
+  'test-model',     // Model name
+  50,               // 50ms delay between chunks
+  ['Hello', ' this is', ' a mock response']  // Response chunks
+);
+
+const agent = new LlmAgent({
+  name: 'MockAgent',
+  model: mockModel,
+  description: 'Testing Agent',
+  instruction: 'You are a test agent',
+});
+```
+
+## MockModel API
+
+### Constructor
+
+```typescript
+new MockModel(
+  modelName?: string,    // Default: 'mock-model'
+  delay?: number,        // Default: 0 (milliseconds)
+  chunks?: string[]      // Default: ["Hello", " world", "!"]
+)
+```
+
+### Methods
+
+#### setMockResponse()
+
+Dynamically change the mock response:
+
+```typescript
+mockModel.setMockResponse(['New', ' custom', ' response']);
+```
+
+#### setResponseDelay()
+
+Adjust the delay between chunks:
+
+```typescript
+mockModel.setResponseDelay(100); // 100ms delay
+```
+
+## Unit Testing Examples
+
+### Basic Test with Jest
+
+Test that your agent produces expected responses:
+
+```typescript
+import { MockModel } from '@yagolopez/adk-utils';
+import { LlmAgent } from '@google/adk';
+
+describe('Agent Tests', () => {
+  it('should generate a response', async () => {
+    const mockModel = new MockModel(
+      'test-model',
+      0,
+      ['Test', ' response']
+    );
+    
+    const agent = new LlmAgent({
+      name: 'TestAgent',
+      model: mockModel,
+      description: 'Test agent',
+      instruction: 'You are a test agent',
+    });
+    
+    const response = agent.generateContentAsync({
+      contents: [{
+        role: 'user',
+        parts: [{ text: 'Hello' }]
+      }]
+    });
+    
+    const chunks: string[] = [];
+    for await (const chunk of response) {
+      const text = chunk.content?.parts?.[0]?.text;
+      if (text) chunks.push(text);
+    }
+    
+    expect(chunks).toEqual(['Test', ' response']);
+  });
+});
+```
+
+### Testing Streaming Behavior
+
+Verify that your UI handles streaming correctly:
+
+```typescript
+import { MockModel } from '@yagolopez/adk-utils';
+import { LlmAgent } from '@google/adk';
+
+describe('Streaming Tests', () => {
+  it('should stream response in chunks', async () => {
+    const mockModel = new MockModel(
+      'test-model',
+      10, // Small delay to simulate streaming
+      ['First', ' chunk', ', second', ' chunk']
+    );
+    
+    const agent = new LlmAgent({
+      name: 'StreamAgent',
+      model: mockModel,
+      description: 'Streaming test agent',
+      instruction: 'Stream responses',
+    });
+    
+    const response = agent.generateContentAsync({
+      contents: [{
+        role: 'user',
+        parts: [{ text: 'Stream test' }]
+      }]
+    }, true); // Enable streaming
+    
+    const chunks: string[] = [];
+    const timestamps: number[] = [];
+    
+    for await (const chunk of response) {
+      timestamps.push(Date.now());
+      const text = chunk.content?.parts?.[0]?.text;
+      if (text) chunks.push(text);
+    }
+    
+    // Verify chunks received
+    expect(chunks).toHaveLength(4);
+    
+    // Verify streaming delay
+    if (timestamps.length > 1) {
+      const timeDiff = timestamps[1] - timestamps[0];
+      expect(timeDiff).toBeGreaterThanOrEqual(5);
+    }
+  });
+});
+```
+
+### Testing Non-Streaming Mode
+
+```typescript
+import { MockModel } from '@yagolopez/adk-utils';
+import { LlmAgent } from '@google/adk';
+
+describe('Non-Streaming Tests', () => {
+  it('should return complete response in non-streaming mode', async () => {
+    const mockModel = new MockModel(
+      'test-model',
+      0,
+      ['Hello', ' world', '!']
+    );
+    
+    const agent = new LlmAgent({
+      name: 'NonStreamAgent',
+      model: mockModel,
+      description: 'Non-streaming agent',
+      instruction: 'Return complete responses',
+    });
+    
+    const response = agent.generateContentAsync({
+      contents: [{
+        role: 'user',
+        parts: [{ text: 'Test' }]
+      }]
+    }, false); // Disable streaming
+    
+    const results: string[] = [];
+    for await (const chunk of response) {
+      const text = chunk.content?.parts?.[0]?.text;
+      if (text) results.push(text);
+    }
+    
+    // Should receive single complete response
+    expect(results).toHaveLength(1);
+    expect(results[0]).toBe('Hello world!');
+  });
+});
+```
+
+### Testing GenAIAgentService
+
+Test your service layer with mock models:
+
+```typescript
+import { MockModel, GenAIAgentService } from '@yagolopez/adk-utils';
+import { LlmAgent } from '@google/adk';
+
+describe('GenAIAgentService Tests', () => {
+  it('should validate messages correctly', () => {
+    const mockModel = new MockModel();
+    const agent = new LlmAgent({
+      name: 'ValidationAgent',
+      model: mockModel,
+      description: 'Test agent',
+      instruction: 'Test',
+    });
+    
+    const service = new GenAIAgentService(agent);
+    
+    // Valid messages
+    expect(service.validateMessages([{
+      role: 'user',
+      content: 'Hello',
+      parts: [{ type: 'text', text: 'Hello' }]
+    }])).toBe(true);
+    
+    // Invalid: empty array
+    expect(service.validateMessages([])).toBe(false);
+    
+    // Invalid: undefined
+    expect(service.validateMessages(undefined)).toBe(false);
+  });
+  
+  it('should create streaming response', async () => {
+    const mockModel = new MockModel(
+      'test-model',
+      0,
+      ['Mocked', ' response']
+    );
+    
+    const agent = new LlmAgent({
+      name: 'ServiceAgent',
+      model: mockModel,
+      description: 'Service test',
+      instruction: 'Test service',
+    });
+    
+    const service = new GenAIAgentService(agent);
+    
+    const messages = [{
+      role: 'user' as const,
+      content: 'Test message',
+      parts: [{ type: 'text' as const, text: 'Test message' }]
+    }];
+    
+    const response = service.createStreamingResponse(messages);
+    
+    expect(response).toBeInstanceOf(Response);
+    expect(response.headers.get('Content-Type')).toBe('text/event-stream');
+  });
+});
+```
+
+### Testing Error Handling
+
+```typescript
+import { GenAIAgentService } from '@yagolopez/adk-utils';
+
+describe('Error Handling Tests', () => {
+  it('should create error response with correct format', () => {
+    const response = GenAIAgentService.createErrorResponse(
+      'Test error',
+      400,
+      'Additional details'
+    );
+    
+    expect(response.status).toBe(400);
+    expect(response.headers.get('Content-Type')).toBe('application/json');
+  });
+  
+  it('should handle invalid messages', () => {
+    const mockModel = new MockModel();
+    const agent = new LlmAgent({
+      name: 'ErrorAgent',
+      model: mockModel,
+      description: 'Error test',
+      instruction: 'Test errors',
+    });
+    
+    const service = new GenAIAgentService(agent);
+    
+    // Test with invalid messages
+    expect(service.validateMessages(null as any)).toBe(false);
+    expect(service.validateMessages(undefined)).toBe(false);
+    expect(service.validateMessages([])).toBe(false);
+    expect(service.validateMessages('invalid' as any)).toBe(false);
+  });
+});
+```
+
+## Dynamic Response Testing
+
+Test different scenarios by changing mock responses:
+
+```typescript
+import { MockModel } from '@yagolopez/adk-utils';
+import { LlmAgent } from '@google/adk';
+
+describe('Dynamic Response Tests', () => {
+  it('should handle different response types', async () => {
+    const mockModel = new MockModel();
+    const agent = new LlmAgent({
+      name: 'DynamicAgent',
+      model: mockModel,
+      description: 'Dynamic test agent',
+      instruction: 'Test dynamic responses',
+    });
+    
+    // Test scenario 1: Success response
+    mockModel.setMockResponse(['Success', ' response']);
+    let response = agent.generateContentAsync({
+      contents: [{ role: 'user', parts: [{ text: 'Test' }] }]
+    });
+    
+    let text = '';
+    for await (const chunk of response) {
+      text += chunk.content?.parts?.[0]?.text || '';
+    }
+    expect(text).toBe('Success response');
+    
+    // Test scenario 2: Error response
+    mockModel.setMockResponse(['Error:', ' something went wrong']);
+    response = agent.generateContentAsync({
+      contents: [{ role: 'user', parts: [{ text: 'Test' }] }]
+    });
+    
+    text = '';
+    for await (const chunk of response) {
+      text += chunk.content?.parts?.[0]?.text || '';
+    }
+    expect(text).toContain('Error:');
+  });
+});
+```
+
+## Performance Testing
+
+Test response timing with controlled delays:
+
+```typescript
+import { MockModel } from '@yagolopez/adk-utils';
+import { LlmAgent } from '@google/adk';
+
+describe('Performance Tests', () => {
+  it('should complete within expected time', async () => {
+    const mockModel = new MockModel(
+      'fast-model',
+      5, // 5ms per chunk
+      ['Fast', ' response']
+    );
+    
+    const agent = new LlmAgent({
+      name: 'FastAgent',
+      model: mockModel,
+      description: 'Performance test',
+      instruction: 'Fast responses',
+    });
+    
+    const startTime = Date.now();
+    
+    const response = agent.generateContentAsync({
+      contents: [{ role: 'user', parts: [{ text: 'Test' }] }]
+    });
+    
+    for await (const chunk of response) {
+      // Process chunks
+    }
+    
+    const duration = Date.now() - startTime;
+    
+    // Should complete in approximately 10ms (2 chunks × 5ms)
+    expect(duration).toBeLessThan(50);
+  });
+});
+```
+
+## Best Practices
+
+<Tip>
+**Test Isolation**: Create a new `MockModel` instance for each test to ensure tests don't interfere with each other.
+</Tip>
+
+1. **Use meaningful mock data** that reflects real responses
+2. **Test both streaming and non-streaming** modes
+3. **Verify error handling** with edge cases
+4. **Test timing** when it matters for UX
+5. **Keep tests fast** by using zero or minimal delays
+6. **Test state changes** with `setMockResponse()`
+
+## Common Patterns
+
+### Setup Helper
+
+Create a test helper for common setup:
+
+```typescript
+function createTestAgent(responseChunks: string[], delay = 0) {
+  const mockModel = new MockModel('test-model', delay, responseChunks);
+  return new LlmAgent({
+    name: 'TestAgent',
+    model: mockModel,
+    description: 'Test agent',
+    instruction: 'Test instruction',
+  });
+}
+
+// Usage
+it('should work with helper', async () => {
+  const agent = createTestAgent(['Test', ' response']);
+  // ... test code
+});
+```
+
+### Response Collector
+
+Helper to collect all response chunks:
+
+```typescript
+async function collectResponse(agent: LlmAgent, userMessage: string): Promise<string> {
+  const response = agent.generateContentAsync({
+    contents: [{
+      role: 'user',
+      parts: [{ text: userMessage }]
+    }]
+  });
+  
+  let fullText = '';
+  for await (const chunk of response) {
+    fullText += chunk.content?.parts?.[0]?.text || '';
+  }
+  
+  return fullText;
+}
+
+// Usage
+it('should return complete response', async () => {
+  const agent = createTestAgent(['Hello', ' world']);
+  const text = await collectResponse(agent, 'Test');
+  expect(text).toBe('Hello world');
+});
+```
+
+## Next Steps
+
+- Learn about [Playwright E2E testing](/guides/playwright-testing)
+- Explore [Next.js integration](/guides/nextjs-integration)
+- See [local Ollama setup](/guides/ollama-local)

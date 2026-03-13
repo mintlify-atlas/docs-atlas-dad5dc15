@@ -1,0 +1,295 @@
+---
+title: 'Using Cloud-Hosted Ollama Models'
+description: 'Deploy your ADK agents with cloud-hosted Ollama models for production use'
+---
+
+# Using Cloud-Hosted Ollama Models
+
+Cloud-hosted Ollama models provide a managed solution for running your agents in production without maintaining your own infrastructure.
+
+## Why Use Cloud Models?
+
+- **No infrastructure** to manage
+- **Scalable** - handles traffic spikes automatically
+- **Always available** - no need to keep your local machine running
+- **Access anywhere** - develop from any device
+- **Larger models** - access to models that may be too large for local machines
+
+## Getting Started
+
+<Steps>
+  <Step title="Get an API Key">
+    Sign up and get your API key from [https://ollama.com](https://ollama.com)
+    
+    <Note>
+    Keep your API key secure and never commit it to version control.
+    </Note>
+  </Step>
+
+  <Step title="Set Up Environment Variable">
+    Create a `.env` file in your project root:
+    
+    ```env
+    OLLAMA_API_KEY=your_api_key_here
+    ```
+    
+    Add `.env` to your `.gitignore`:
+    
+    ```bash
+    echo ".env" >> .gitignore
+    ```
+  </Step>
+
+  <Step title="Create Your Agent">
+    Use the cloud URL when creating your OllamaModel:
+    
+    ```typescript
+    import { OllamaModel } from '@yagolopez/adk-utils';
+    import { LlmAgent } from '@google/adk';
+    
+    const agent = new LlmAgent({
+      name: 'CloudAgent',
+      model: new OllamaModel('qwen2.5:0.5b', 'https://ollama.com'),
+      description: 'Cloud-hosted assistant',
+      instruction: 'You are a helpful assistant.',
+    });
+    ```
+  </Step>
+</Steps>
+
+## Environment Setup
+
+### Development Environment
+
+For local development, use a `.env` file:
+
+```env .env
+OLLAMA_API_KEY=sk_test_your_api_key_here
+NODE_ENV=development
+```
+
+### Production Environment
+
+For production deployments (e.g., Vercel, AWS, etc.), set environment variables in your platform's dashboard:
+
+<CodeGroup>
+```bash Vercel
+# In your Vercel dashboard:
+# Settings → Environment Variables
+# Add: OLLAMA_API_KEY
+```
+
+```bash AWS Lambda
+# Set environment variable in Lambda configuration
+export OLLAMA_API_KEY=your_api_key_here
+```
+
+```bash Docker
+# In your docker-compose.yml
+environment:
+  - OLLAMA_API_KEY=${OLLAMA_API_KEY}
+```
+</CodeGroup>
+
+## Complete Example
+
+Here's a full example of using a cloud-hosted Ollama model in a Next.js API route:
+
+```typescript
+import { OllamaModel, GenAIAgentService } from '@yagolopez/adk-utils';
+import { LlmAgent } from '@google/adk';
+
+export async function POST(req: Request) {
+  // Verify API key is configured
+  if (!process.env.OLLAMA_API_KEY) {
+    return new Response(
+      JSON.stringify({ error: 'OLLAMA_API_KEY not configured' }),
+      { status: 500 }
+    );
+  }
+
+  const { messages } = await req.json();
+  
+  // Create agent with cloud-hosted model
+  const agent = new LlmAgent({
+    name: 'CloudAssistant',
+    model: new OllamaModel('qwen2.5:0.5b', 'https://ollama.com'),
+    description: 'A cloud-hosted AI assistant',
+    instruction: `You are a helpful assistant that provides clear, 
+      concise answers to user questions.`,
+  });
+  
+  const service = new GenAIAgentService(agent);
+  
+  if (!service.validateMessages(messages)) {
+    return GenAIAgentService.createErrorResponse('Invalid messages', 400);
+  }
+  
+  return service.createStreamingResponse(messages);
+}
+```
+
+## Model Availability
+
+Cloud-hosted Ollama may have different model availability compared to local installations:
+
+### Commonly Available Cloud Models
+
+| Model | Parameters | Best For |
+|-------|-----------|----------|
+| `qwen2.5:0.5b` | 0.5B | Fast responses, low cost |
+| `qwen3:0.6b` | 0.6B | General purpose |
+| `llama3.2:1b` | 1B | Better quality responses |
+| `llama3.2:3b` | 3B | High-quality responses |
+
+<Warning>
+Not all models available locally may be available on cloud-hosted Ollama. Check the Ollama documentation for the current list of supported cloud models.
+</Warning>
+
+### Local vs Cloud Comparison
+
+| Feature | Local | Cloud |
+|---------|-------|-------|
+| Cost | Free | Pay per use |
+| Setup | Requires installation | Just an API key |
+| Privacy | Complete | Shared with provider |
+| Availability | When machine runs | Always |
+| Model size | Limited by RAM | More options |
+| Latency | Very low | Network dependent |
+
+## Best Practices
+
+### Security
+
+<Tip>
+Never expose your API key in client-side code. Always use server-side API routes or serverless functions.
+</Tip>
+
+```typescript
+// ❌ Bad - API key exposed to client
+const model = new OllamaModel('qwen2.5:0.5b', 'https://ollama.com');
+
+// ✅ Good - API key stays on server
+// Use in API routes, serverless functions, or backend services only
+export async function POST(req: Request) {
+  const model = new OllamaModel('qwen2.5:0.5b', 'https://ollama.com');
+  // ...
+}
+```
+
+### Error Handling
+
+Always handle potential API errors gracefully:
+
+```typescript
+import { OllamaModel, GenAIAgentService } from '@yagolopez/adk-utils';
+import { LlmAgent } from '@google/adk';
+
+export async function POST(req: Request) {
+  try {
+    const { messages } = await req.json();
+    
+    const agent = new LlmAgent({
+      name: 'CloudAgent',
+      model: new OllamaModel('qwen2.5:0.5b', 'https://ollama.com'),
+      description: 'Assistant',
+      instruction: 'You are a helpful assistant.',
+    });
+    
+    const service = new GenAIAgentService(agent);
+    
+    if (!service.validateMessages(messages)) {
+      return GenAIAgentService.createErrorResponse(
+        'Invalid messages format', 
+        400
+      );
+    }
+    
+    return service.createStreamingResponse(messages);
+    
+  } catch (error) {
+    console.error('Agent error:', error);
+    return GenAIAgentService.createErrorResponse(
+      'Failed to process request',
+      500,
+      error instanceof Error ? error.message : 'Unknown error'
+    );
+  }
+}
+```
+
+### Cost Optimization
+
+1. **Use smaller models** when possible (e.g., `qwen2.5:0.5b`)
+2. **Implement caching** for common queries
+3. **Set appropriate rate limits** to prevent abuse
+4. **Use local models** for development and testing
+5. **Monitor usage** through Ollama's dashboard
+
+## Switching Between Local and Cloud
+
+Use environment variables to easily switch between local and cloud models:
+
+```typescript
+// config.ts
+export const getOllamaConfig = () => {
+  const isProduction = process.env.NODE_ENV === 'production';
+  
+  return {
+    model: isProduction ? 'qwen2.5:0.5b' : 'qwen3:0.6b',
+    baseUrl: isProduction 
+      ? 'https://ollama.com' 
+      : 'http://localhost:11434/v1'
+  };
+};
+
+// Usage in your agent
+import { OllamaModel } from '@yagolopez/adk-utils';
+import { LlmAgent } from '@google/adk';
+import { getOllamaConfig } from './config';
+
+const config = getOllamaConfig();
+
+const agent = new LlmAgent({
+  name: 'AdaptiveAgent',
+  model: new OllamaModel(config.model, config.baseUrl),
+  description: 'Environment-aware assistant',
+  instruction: 'You are a helpful assistant.',
+});
+```
+
+## Troubleshooting
+
+### Authentication Errors
+
+**Error**: `401 Unauthorized`
+
+**Solutions**:
+- Verify your API key is correct
+- Check that `OLLAMA_API_KEY` environment variable is set
+- Ensure the API key hasn't expired
+
+### Model Not Available
+
+**Error**: `Model not found` or `Model not available`
+
+**Solutions**:
+- Check [Ollama documentation](https://ollama.com/docs) for available cloud models
+- Try a different model (e.g., `qwen2.5:0.5b`)
+- Verify the model name spelling
+
+### Rate Limiting
+
+**Error**: `429 Too Many Requests`
+
+**Solutions**:
+- Implement request throttling in your application
+- Add retry logic with exponential backoff
+- Consider upgrading your Ollama plan
+- Cache responses when possible
+
+## Next Steps
+
+- Learn about [Next.js integration](/guides/nextjs-integration)
+- Set up [local Ollama models](/guides/ollama-local) for development
+- Implement [testing with MockModel](/guides/testing-with-mock)

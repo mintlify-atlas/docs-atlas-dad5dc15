@@ -1,0 +1,127 @@
+---
+title: "Introduction"
+description: "Build TypeScript AI agents with Google ADK using local Ollama models and streaming support"
+---
+
+<div style={{
+  background: 'linear-gradient(135deg, #94cb04 0%, #545454 100%)',
+  padding: '3rem 2rem',
+  borderRadius: '8px',
+  marginBottom: '2rem'
+}}>
+  <h1 style={{
+    color: '#ffffff',
+    fontSize: '48px',
+    fontWeight: '700',
+    marginBottom: '1rem',
+    fontFamily: 'Inter'
+  }}>ADK Utils</h1>
+  <p style={{
+    color: '#ffffff',
+    fontSize: '18px',
+    marginBottom: '0',
+    fontFamily: 'Inter'
+  }}>
+    Utilities for developing TypeScript agents with Google Agent Development Kit (ADK) using local Ollama models and streaming support
+  </p>
+</div>
+
+## Overview
+
+ADK Utils is an npm package that extends the [Google Agent Development Kit (ADK)](https://google.github.io/adk-docs/) to enable TypeScript developers to build AI agents using **local Ollama models**. While the official ADK supports local models in Python via `litellm`, there was no equivalent solution for TypeScript — until now.
+
+This library provides three core components that work seamlessly with the ADK ecosystem:
+
+<CardGroup cols={3}>
+  <Card title="OllamaModel" icon="server" href="/api/ollama-model">
+    Custom `BaseLlm` implementation for local and cloud-hosted Ollama models with tool calling support
+  </Card>
+  <Card title="GenAIAgentService" icon="stream" href="/api/genai-agent-service">
+    Modular service for handling agent interactions with native Server-Sent Events (SSE) streaming
+  </Card>
+  <Card title="MockModel" icon="vial" href="/api/mock-model">
+    Testing implementation that simulates LLM responses without API costs or external dependencies
+  </Card>
+</CardGroup>
+
+## Key Features
+
+- **Local & Cloud Ollama Support** — Use models running locally at `http://localhost:11434` or cloud-hosted at `https://ollama.com`
+- **Function Calling** — Full support for tool calling with LLM models that support function execution
+- **Streaming First** — Built-in support for Server-Sent Events (SSE) streaming for real-time agent responses
+- **Testing Made Easy** — MockModel allows you to test your agents in Playwright or Jest without API calls
+- **TypeScript Native** — Full type safety with TypeScript definitions for all exports
+- **Vercel AI SDK Integration** — Works seamlessly with Vercel AI SDK and Google GenAI ecosystem
+
+## Quick Example
+
+Here's how simple it is to create an ADK agent with a local Ollama model:
+
+```typescript
+import { OllamaModel, GenAIAgentService } from '@yagolopez/adk-utils';
+import { LlmAgent } from '@google/adk';
+
+// Create an agent with a local Ollama model
+const agent = new LlmAgent({
+  name: 'my-agent',
+  model: new OllamaModel('qwen3:0.6b', 'http://localhost:11434/v1'),
+  description: 'A helpful assistant',
+  instruction: 'You are a helpful assistant...',
+  tools: [],
+});
+
+// Create a streaming service for Next.js API routes
+const service = new GenAIAgentService(agent);
+
+// In your API route
+export async function POST(req: Request) {
+  const { messages } = await req.json();
+  return service.createStreamingResponse(messages);
+}
+```
+
+## Why ADK Utils?
+
+The Google Agent Development Kit provides excellent abstractions for building AI agents, but TypeScript developers were limited when it came to using local models. ADK Utils fills this gap by:
+
+1. **Saving Development Costs** — Use free local Ollama models during development instead of paid cloud APIs
+2. **Enabling Offline Development** — Work on your agents without internet connectivity
+3. **Providing Test Infrastructure** — MockModel enables fast, deterministic E2E testing with Playwright
+4. **Maintaining Compatibility** — Full compatibility with Google ADK's `BaseLlm` interface
+
+## Use Cases
+
+<CardGroup cols={2}>
+  <Card title="Local Development" icon="laptop-code" href="/guides/ollama-local">
+    Develop agents locally with Ollama running on your machine — save API costs during development
+  </Card>
+  <Card title="Next.js Integration" icon="react" href="/guides/nextjs-integration">
+    Build streaming chat interfaces in Next.js with Server-Sent Events for real-time responses
+  </Card>
+  <Card title="E2E Testing" icon="flask-vial" href="/guides/playwright-testing">
+    Test your agent UI flows with Playwright using MockModel — no API keys or network calls required
+  </Card>
+  <Card title="Cloud Deployment" icon="cloud" href="/guides/ollama-cloud">
+    Deploy to production using cloud-hosted Ollama models with the same code
+  </Card>
+</CardGroup>
+
+## Get Started
+
+Ready to build your first agent? Start with our quickstart guide:
+
+<Card
+  title="Quickstart Guide"
+  icon="rocket"
+  href="/quickstart"
+  horizontal
+>
+  Get up and running in 5 minutes with a working agent example
+</Card>
+
+## Community & Support
+
+- **Demo Application** — [View live demo](https://adk-utils-example.vercel.app)
+- **GitHub Repository** — [YagoLopez/adk-utils](https://github.com/YagoLopez/adk-utils)
+- **npm Package** — [@yagolopez/adk-utils](https://www.npmjs.com/package/@yagolopez/adk-utils)
+- **License** — MIT

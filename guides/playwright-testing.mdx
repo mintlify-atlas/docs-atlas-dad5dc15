@@ -1,0 +1,494 @@
+---
+title: 'E2E Testing with Playwright'
+description: 'Test your AI-powered UI end-to-end using Playwright and MockModel'
+---
+
+# E2E Testing with Playwright
+
+Playwright enables end-to-end testing of your AI-powered applications. Combined with `MockModel`, you can test your complete application flow without real API calls or running Ollama locally.
+
+## Why Use MockModel with Playwright?
+
+- **No dependencies** - No Ollama installation or API keys needed
+- **Fast tests** - No network latency or model processing time
+- **Reliable** - Deterministic responses prevent flaky tests
+- **No costs** - Zero API charges for testing
+- **Offline** - Tests run without internet connection
+- **UI verification** - Test how your UI handles agent responses
+
+## Installation
+
+Install Playwright and required dependencies:
+
+<CodeGroup>
+```bash npm
+npm install -D @playwright/test
+npm install @yagolopez/adk-utils @google/adk
+```
+
+```bash pnpm
+pnpm add -D @playwright/test
+pnpm add @yagolopez/adk-utils @google/adk
+```
+
+```bash yarn
+yarn add -D @playwright/test
+yarn add @yagolopez/adk-utils @google/adk
+```
+</CodeGroup>
+
+Initialize Playwright:
+
+```bash
+npx playwright install
+```
+
+## Basic Example
+
+Here's a complete example testing a chat interface with a mocked agent:
+
+```typescript
+import { test, expect } from "@playwright/test";
+import { MockModel, GenAIAgentService } from "@yagolopez/adk-utils";
+import { LlmAgent } from "@google/adk";
+
+test.describe("Chat Functionality", () => {
+  test("user can send a message and receive a response", async ({ page }) => {
+    // Mock the API route
+    await page.route("/api/genai-agent", async (route) => {
+      const { messages } = route.request().postDataJSON();
+
+      // Create agent with mock model
+      const agent = new LlmAgent({
+        name: "test_agent",
+        description: "test-description",
+        model: new MockModel("mock-model", 0, ["Response from mock model"]),
+        instruction: "You are a test agent.",
+      });
+
+      const service = new GenAIAgentService(agent);
+      const response = service.createStreamingResponse(messages);
+      const bodyBuffer = await response.arrayBuffer();
+
+      await route.fulfill({
+        status: response.status,
+        headers: Object.fromEntries(response.headers.entries()),
+        contentType:
+          response.headers.get("content-type") || "text/event-stream",
+        body: Buffer.from(bodyBuffer),
+      });
+    });
+
+    await page.goto("/");
+
+    const input = page.getByPlaceholder("Ask the agent...");
+    await input.fill("hola");
+
+    const sendButton = page.getByRole("button", { name: "Send message" });
+    await sendButton.click();
+
+    await expect(page.getByText("Response from mock model")).toBeVisible();
+  });
+});
+```
+
+## Testing Different Scenarios
+
+### Testing Error Handling
+
+```typescript
+import { test, expect } from "@playwright/test";
+import { GenAIAgentService } from "@yagolopez/adk-utils";
+
+test.describe("Error Handling", () => {
+  test("should display error message on API failure", async ({ page }) => {
+    // Mock API error
+    await page.route("/api/genai-agent", async (route) => {
+      await route.fulfill({
+        status: 500,
+        contentType: "application/json",
+        body: JSON.stringify({ error: "Internal server error" }),
+      });
+    });
+
+    await page.goto("/");
+
+    const input = page.getByPlaceholder("Ask the agent...");
+    await input.fill("test message");
+
+    const sendButton = page.getByRole("button", { name: "Send message" });
+    await sendButton.click();
+
+    // Verify error is displayed
+    await expect(page.getByText(/error/i)).toBeVisible();
+  });
+
+  test("should handle empty messages gracefully", async ({ page }) => {
+    await page.goto("/");
+
+    const sendButton = page.getByRole("button", { name: "Send message" });
+    
+    // Button should be disabled when input is empty
+    await expect(sendButton).toBeDisabled();
+  });
+});
+```
+
+### Testing Streaming Behavior
+
+```typescript
+import { test, expect } from "@playwright/test";
+import { MockModel, GenAIAgentService } from "@yagolopez/adk-utils";
+import { LlmAgent } from "@google/adk";
+
+test.describe("Streaming Response", () => {
+  test("should display response as it streams", async ({ page }) => {
+    await page.route("/api/genai-agent", async (route) => {
+      const { messages } = route.request().postDataJSON();
+
+      // Use delay to simulate streaming
+      const agent = new LlmAgent({
+        name: "streaming_agent",
+        description: "Streaming test agent",
+        model: new MockModel(
+          "mock-model",
+          100, // 100ms delay between chunks
+          ["Hello", " there,", " this is", " a streaming", " response!"]
+        ),
+        instruction: "Stream responses.",
+      });
+
+      const service = new GenAIAgentService(agent);
+      const response = service.createStreamingResponse(messages);
+      const bodyBuffer = await response.arrayBuffer();
+
+      await route.fulfill({
+        status: response.status,
+        headers: Object.fromEntries(response.headers.entries()),
+        contentType: "text/event-stream",
+        body: Buffer.from(bodyBuffer),
+      });
+    });
+
+    await page.goto("/");
+
+    const input = page.getByPlaceholder("Ask the agent...");
+    await input.fill("test streaming");
+    await page.getByRole("button", { name: "Send message" }).click();
+
+    // Wait for first chunk
+    await expect(page.getByText(/Hello/)).toBeVisible();
+    
+    // Eventually full response should appear
+    await expect(
+      page.getByText(/Hello there, this is a streaming response!/)
+    ).toBeVisible({ timeout: 10000 });
+  });
+});
+```
+
+### Testing Loading States
+
+```typescript
+import { test, expect } from "@playwright/test";
+import { MockModel, GenAIAgentService } from "@yagolopez/adk-utils";
+import { LlmAgent } from "@google/adk";
+
+test.describe("Loading States", () => {
+  test("should show loading indicator while processing", async ({ page }) => {
+    await page.route("/api/genai-agent", async (route) => {
+      const { messages } = route.request().postDataJSON();
+
+      // Add delay to test loading state
+      await new Promise(resolve => setTimeout(resolve, 1000));
+
+      const agent = new LlmAgent({
+        name: "loading_agent",
+        description: "Loading test",
+        model: new MockModel("mock-model", 0, ["Done loading"]),
+        instruction: "Test loading.",
+      });
+
+      const service = new GenAIAgentService(agent);
+      const response = service.createStreamingResponse(messages);
+      const bodyBuffer = await response.arrayBuffer();
+
+      await route.fulfill({
+        status: response.status,
+        headers: Object.fromEntries(response.headers.entries()),
+        contentType: "text/event-stream",
+        body: Buffer.from(bodyBuffer),
+      });
+    });
+
+    await page.goto("/");
+
+    const input = page.getByPlaceholder("Ask the agent...");
+    await input.fill("test loading");
+    await page.getByRole("button", { name: "Send message" }).click();
+
+    // Should show loading state
+    await expect(page.getByText(/thinking|loading|processing/i)).toBeVisible();
+    
+    // Input should be disabled while loading
+    await expect(input).toBeDisabled();
+    
+    // Eventually response appears
+    await expect(page.getByText("Done loading")).toBeVisible();
+    
+    // Input should be enabled again
+    await expect(input).toBeEnabled();
+  });
+});
+```
+
+## Testing Multiple Messages
+
+```typescript
+import { test, expect } from "@playwright/test";
+import { MockModel, GenAIAgentService } from "@yagolopez/adk-utils";
+import { LlmAgent } from "@google/adk";
+
+test.describe("Conversation Flow", () => {
+  test("should handle multiple messages in sequence", async ({ page }) => {
+    let messageCount = 0;
+    
+    await page.route("/api/genai-agent", async (route) => {
+      const { messages } = route.request().postDataJSON();
+      messageCount++;
+
+      // Respond differently based on message count
+      const responses = [
+        ["First response"],
+        ["Second response"],
+        ["Third response"],
+      ];
+
+      const agent = new LlmAgent({
+        name: "conversation_agent",
+        description: "Multi-message test",
+        model: new MockModel(
+          "mock-model",
+          0,
+          responses[messageCount - 1] || ["Default response"]
+        ),
+        instruction: "Handle conversations.",
+      });
+
+      const service = new GenAIAgentService(agent);
+      const response = service.createStreamingResponse(messages);
+      const bodyBuffer = await response.arrayBuffer();
+
+      await route.fulfill({
+        status: response.status,
+        headers: Object.fromEntries(response.headers.entries()),
+        contentType: "text/event-stream",
+        body: Buffer.from(bodyBuffer),
+      });
+    });
+
+    await page.goto("/");
+
+    const input = page.getByPlaceholder("Ask the agent...");
+    const sendButton = page.getByRole("button", { name: "Send message" });
+
+    // First message
+    await input.fill("First question");
+    await sendButton.click();
+    await expect(page.getByText("First response")).toBeVisible();
+
+    // Second message
+    await input.fill("Second question");
+    await sendButton.click();
+    await expect(page.getByText("Second response")).toBeVisible();
+
+    // Third message
+    await input.fill("Third question");
+    await sendButton.click();
+    await expect(page.getByText("Third response")).toBeVisible();
+
+    // All messages should still be visible
+    await expect(page.getByText("First response")).toBeVisible();
+    await expect(page.getByText("Second response")).toBeVisible();
+    await expect(page.getByText("Third response")).toBeVisible();
+  });
+});
+```
+
+## Testing UI Interactions
+
+```typescript
+import { test, expect } from "@playwright/test";
+import { MockModel, GenAIAgentService } from "@yagolopez/adk-utils";
+import { LlmAgent } from "@google/adk";
+
+test.describe("UI Interactions", () => {
+  test("should clear input after sending", async ({ page }) => {
+    await page.route("/api/genai-agent", async (route) => {
+      const { messages } = route.request().postDataJSON();
+
+      const agent = new LlmAgent({
+        name: "ui_agent",
+        description: "UI test",
+        model: new MockModel("mock-model", 0, ["Response"]),
+        instruction: "Test UI.",
+      });
+
+      const service = new GenAIAgentService(agent);
+      const response = service.createStreamingResponse(messages);
+      const bodyBuffer = await response.arrayBuffer();
+
+      await route.fulfill({
+        status: response.status,
+        headers: Object.fromEntries(response.headers.entries()),
+        contentType: "text/event-stream",
+        body: Buffer.from(bodyBuffer),
+      });
+    });
+
+    await page.goto("/");
+
+    const input = page.getByPlaceholder("Ask the agent...");
+    await input.fill("Test message");
+    
+    await page.getByRole("button", { name: "Send message" }).click();
+    
+    // Input should be cleared after sending
+    await expect(input).toHaveValue("");
+  });
+
+  test("should auto-scroll to new messages", async ({ page }) => {
+    await page.route("/api/genai-agent", async (route) => {
+      const { messages } = route.request().postDataJSON();
+
+      const agent = new LlmAgent({
+        name: "scroll_agent",
+        description: "Scroll test",
+        model: new MockModel("mock-model", 0, ["New message"]),
+        instruction: "Test scroll.",
+      });
+
+      const service = new GenAIAgentService(agent);
+      const response = service.createStreamingResponse(messages);
+      const bodyBuffer = await response.arrayBuffer();
+
+      await route.fulfill({
+        status: response.status,
+        headers: Object.fromEntries(response.headers.entries()),
+        contentType: "text/event-stream",
+        body: Buffer.from(bodyBuffer),
+      });
+    });
+
+    await page.goto("/");
+
+    const input = page.getByPlaceholder("Ask the agent...");
+    await input.fill("Test scroll");
+    await page.getByRole("button", { name: "Send message" }).click();
+
+    const newMessage = page.getByText("New message");
+    await expect(newMessage).toBeVisible();
+    
+    // Message should be in viewport
+    await expect(newMessage).toBeInViewport();
+  });
+});
+```
+
+## Best Practices
+
+<Tip>
+**Isolation**: Each test should be independent. Use `page.route()` inside each test to avoid interference between tests.
+</Tip>
+
+1. **Mock at the API level** - Mock the `/api/genai-agent` route, not the model directly
+2. **Test user workflows** - Focus on how users interact with your app
+3. **Verify visual feedback** - Check loading states, errors, and success states
+4. **Use realistic data** - Mock responses should resemble real agent responses
+5. **Test edge cases** - Empty inputs, errors, long responses, etc.
+6. **Keep tests fast** - Use zero or minimal delays in MockModel
+7. **Check accessibility** - Use role-based selectors when possible
+
+## Configuration
+
+Create `playwright.config.ts`:
+
+```typescript
+import { defineConfig, devices } from '@playwright/test';
+
+export default defineConfig({
+  testDir: './tests',
+  fullyParallel: true,
+  forbidOnly: !!process.env.CI,
+  retries: process.env.CI ? 2 : 0,
+  workers: process.env.CI ? 1 : undefined,
+  reporter: 'html',
+  
+  use: {
+    baseURL: 'http://localhost:3000',
+    trace: 'on-first-retry',
+  },
+
+  projects: [
+    {
+      name: 'chromium',
+      use: { ...devices['Desktop Chrome'] },
+    },
+    {
+      name: 'firefox',
+      use: { ...devices['Desktop Firefox'] },
+    },
+    {
+      name: 'webkit',
+      use: { ...devices['Desktop Safari'] },
+    },
+  ],
+
+  webServer: {
+    command: 'npm run dev',
+    url: 'http://localhost:3000',
+    reuseExistingServer: !process.env.CI,
+  },
+});
+```
+
+## Running Tests
+
+<CodeGroup>
+```bash Run all tests
+npx playwright test
+```
+
+```bash Run specific test
+npx playwright test chat.spec.ts
+```
+
+```bash Debug mode
+npx playwright test --debug
+```
+
+```bash UI mode
+npx playwright test --ui
+```
+
+```bash Headed mode
+npx playwright test --headed
+```
+</CodeGroup>
+
+## Benefits Summary
+
+| Benefit | Description |
+|---------|-------------|
+| **Fast** | No real API calls or model processing |
+| **Reliable** | Deterministic responses prevent flaky tests |
+| **Cost-free** | No API charges during testing |
+| **Offline** | No internet connection required |
+| **Complete** | Test entire user journey including UI |
+| **Flexible** | Easy to test different scenarios |
+
+## Next Steps
+
+- Learn about [unit testing with MockModel](/guides/testing-with-mock)
+- Explore [Next.js integration](/guides/nextjs-integration)
+- See [local Ollama setup](/guides/ollama-local) for development

@@ -1,0 +1,423 @@
+---
+title: 'Streaming Architecture'
+description: 'Server-Sent Events and streaming support in ADK Utils'
+---
+
+## Overview
+
+ADK Utils provides robust streaming support through Server-Sent Events (SSE), enabling real-time streaming of LLM responses to web clients. The `GenAIAgentService` class handles the complete streaming architecture, from model output to SSE formatting.
+
+## Server-Sent Events (SSE)
+
+### What is SSE?
+
+Server-Sent Events is a standard that allows servers to push real-time updates to web clients over HTTP:
+
+- **Unidirectional**: Server → Client (one-way communication)
+- **Text-based**: Uses simple text format with `data:` prefix
+- **Automatic reconnection**: Browser handles connection drops
+- **Native browser support**: Built into all modern browsers
+
+### SSE vs WebSockets
+
+| Feature | SSE | WebSockets |
+|---------|-----|------------|
+| Direction | Server → Client | Bidirectional |
+| Protocol | HTTP | WS/WSS |
+| Reconnection | Automatic | Manual |
+| Use Case | Streaming responses | Real-time chat |
+
+<Info>
+  For LLM streaming, SSE is simpler and more appropriate than WebSockets because communication is primarily one-way (model → client).
+</Info>
+
+## SSE Chunk Format
+
+### Message Types
+
+GenAIAgentService uses standardized SSE chunk types compatible with the Vercel AI SDK:
+
+```typescript
+interface SSEChunk {
+  type: string;        // Message type
+  id?: string;         // Unique identifier for text chunks
+  delta?: string;      // Text content delta
+  error?: string;      // Error message if applicable
+  finishReason?: string; // Why the stream ended
+}
+```
+
+### Message Flow
+
+A typical streaming response includes these message types in order:
+
+```typescript
+// 1. Start events
+{ type: 'start' }
+{ type: 'start-step' }
+{ type: 'text-start', id: 'text-1' }
+
+// 2. Content deltas (multiple)
+{ type: 'text-delta', id: 'text-1', delta: 'Hello' }
+{ type: 'text-delta', id: 'text-1', delta: ' world' }
+{ type: 'text-delta', id: 'text-1', delta: '!' }
+
+// 3. End events
+{ type: 'text-end', id: 'text-1' }
+{ type: 'finish-step' }
+{ type: 'finish', finishReason: 'stop' }
+```
+
+### Wire Format
+
+Each chunk is formatted as SSE with `data:` prefix:
+
+```
+data: {"type":"start"}
+
+data: {"type":"text-delta","id":"text-1","delta":"Hello"}
+
+data: {"type":"finish","finishReason":"stop"}
+
+```
+
+<Note>
+  Each SSE message ends with **two newlines** (`\n\n`). This is required by the SSE specification.
+</Note>
+
+## GenAIAgentService Architecture
+
+### Core Components
+
+The `GenAIAgentService` class orchestrates the entire streaming pipeline:
+
+```typescript
+// From ~/workspace/source/src/genai-agent-service.ts:29-41
+export class GenAIAgentService {
+  private agent: LlmAgent;
+  private model: BaseLlm;
+  private tools: ToolUnion[];
+  private encoder: TextEncoder;
+  private readonly MAX_TURNS = 5;
+
+  constructor(agent: LlmAgent) {
+    this.agent = agent;
+    this.model = agent.canonicalModel;
+    this.tools = agent.tools || [];
+    this.encoder = new TextEncoder();
+  }
+}
+```
+
+### Key Responsibilities
+
+1. **Message Validation**: Ensures incoming messages are valid
+2. **Format Conversion**: Transforms Vercel AI SDK format to ADK format
+3. **Streaming Management**: Creates and manages the SSE stream
+4. **Tool Execution**: Handles function calls during streaming
+5. **Error Handling**: Gracefully handles and reports errors
+
+## Streaming Pipeline
+
+### Step 1: Create Streaming Response
+
+The `createStreamingResponse` method sets up the SSE stream:
+
+```typescript
+// From genai-agent-service.ts:300-335
+createStreamingResponse(messages: UIMessage[]): Response {
+  const adkContents = this.transformMessagesToContents(messages);
+  const formattedTools = this.formatToolsForGenAI();
+
+  const stream = new ReadableStream<Uint8Array>({
+    start: async (controller) => {
+      try {
+        this.sendStartEvents(controller);
+        await this.runConversationLoop(adkContents, formattedTools, controller);
+        this.sendEndEvents(controller);
+        controller.close();
+      } catch (error) {
+        // Error handling...
+      }
+    }
+  });
+
+  return new Response(stream, {
+    headers: {
+      'Content-Type': 'text/event-stream',
+      'Cache-Control': 'no-cache',
+      'Connection': 'keep-alive',
+    },
+  });
+}
+```
+
+<Info>
+  The `Content-Type: text/event-stream` header tells the browser to treat this as an SSE stream.
+</Info>
+
+### Step 2: Stream Turn
+
+Each conversation turn streams model output chunk by chunk:
+
+```typescript
+// From genai-agent-service.ts:230-259
+private async streamTurn(
+  contents: Content[],
+  formattedTools: FormattedTool[],
+  controller: ReadableStreamDefaultController<Uint8Array>
+): Promise<{ functionCalls: Part[]; textBuffer: string }> {
+  const llmResponse = this.model.generateContentAsync({
+    contents,
+    config: { tools: formattedTools }
+  } as LlmRequest, true); // true = streaming enabled
+
+  const functionCalls: Part[] = [];
+  let textBuffer = '';
+
+  for await (const chunk of llmResponse) {
+    if (chunk.content?.parts) {
+      for (const part of chunk.content.parts) {
+        // Handle text chunks
+        if ('text' in part && part.text) {
+          textBuffer = this.processTextDelta(part, textBuffer, controller);
+        }
+        // Handle function calls
+        if ('functionCall' in part) {
+          functionCalls.push(part);
+        }
+      }
+    }
+  }
+
+  return { functionCalls, textBuffer };
+}
+```
+
+### Step 3: Process Text Deltas
+
+The service handles different streaming behaviors (e.g., Gemini's accumulated text):
+
+```typescript
+// From genai-agent-service.ts:138-172
+private processTextDelta(
+  part: Part,
+  textBuffer: string,
+  controller: ReadableStreamDefaultController<Uint8Array>
+): string {
+  if (!('text' in part) || !part.text) {
+    return textBuffer;
+  }
+
+  let delta = part.text;
+
+  // Gemini accumulates text, so we need to extract only the delta
+  if (delta.startsWith(textBuffer) && textBuffer.length > 0) {
+    delta = delta.slice(textBuffer.length);
+    if (!delta) {
+      return textBuffer;
+    }
+  }
+
+  if (delta) {
+    this.sendSSEChunks(controller, {
+      type: 'text-delta',
+      id: 'text-1',
+      delta: delta
+    });
+    return textBuffer + delta;
+  }
+
+  return textBuffer;
+}
+```
+
+<Tip>
+  Different LLM providers have different streaming behaviors. Gemini sends accumulated text, while Ollama sends only deltas. The service handles both automatically.
+</Tip>
+
+## Multi-Turn Conversation Loop
+
+The service supports multi-turn conversations with automatic tool execution:
+
+```typescript
+// From genai-agent-service.ts:263-295
+private async runConversationLoop(
+  initialContents: Content[],
+  formattedTools: FormattedTool[],
+  controller: ReadableStreamDefaultController<Uint8Array>
+): Promise<void> {
+  const currentContents = [...initialContents];
+  let turnCount = 0;
+
+  while (turnCount < this.MAX_TURNS) {
+    turnCount++;
+
+    const { functionCalls } = await this.streamTurn(
+      currentContents,
+      formattedTools,
+      controller
+    );
+
+    if (functionCalls.length > 0) {
+      // Add model's tool calls to history
+      currentContents.push({
+        role: 'model',
+        parts: functionCalls
+      });
+
+      // Execute tools and add responses
+      const toolResponseParts = await this.processToolCalls(functionCalls);
+      currentContents.push({
+        role: 'tool',
+        parts: toolResponseParts
+      });
+    } else {
+      // No function calls, conversation complete
+      break;
+    }
+  }
+}
+```
+
+### Turn Flow Diagram
+
+```
+Turn 1: User asks question
+  ↓
+Turn 2: Model requests tool call
+  ↓
+Turn 3: Tool executes, result added to history
+  ↓
+Turn 4: Model uses tool result to answer
+  ↓
+Done (no more tool calls)
+```
+
+<Note>
+  The `MAX_TURNS = 5` limit prevents infinite loops if the model keeps requesting tools.
+</Note>
+
+## Integration with Vercel AI SDK
+
+The SSE format is compatible with Vercel's AI SDK `useChat` hook:
+
+### Next.js API Route Example
+
+```typescript
+// app/api/chat/route.ts
+import { GenAIAgentService, OllamaModel } from '@yagolopez/adk-utils';
+import { LlmAgent } from '@google/adk';
+
+export async function POST(req: Request) {
+  // Get messages from Vercel AI SDK
+  const { messages } = await req.json();
+
+  // Create agent
+  const agent = new LlmAgent({
+    name: 'ChatAgent',
+    model: new OllamaModel('qwen2.5:0.5b', 'http://localhost:11434/v1'),
+    description: 'Helpful assistant',
+    instruction: 'You are a helpful assistant.',
+    tools: [], // Add your tools here
+  });
+
+  // Create service
+  const service = new GenAIAgentService(agent);
+
+  // Validate messages
+  if (!service.validateMessages(messages)) {
+    return GenAIAgentService.createErrorResponse('Invalid messages', 400);
+  }
+
+  // Return streaming response
+  return service.createStreamingResponse(messages);
+}
+```
+
+### Frontend Integration
+
+```typescript
+// app/page.tsx
+'use client';
+
+import { useChat } from 'ai/react';
+
+export default function ChatPage() {
+  const { messages, input, handleInputChange, handleSubmit } = useChat({
+    api: '/api/chat', // Points to the API route above
+  });
+
+  return (
+    <div>
+      {messages.map(m => (
+        <div key={m.id}>
+          {m.role}: {m.content}
+        </div>
+      ))}
+      <form onSubmit={handleSubmit}>
+        <input value={input} onChange={handleInputChange} />
+        <button type="submit">Send</button>
+      </form>
+    </div>
+  );
+}
+```
+
+<Info>
+  The `useChat` hook automatically handles SSE parsing, message state management, and UI updates.
+</Info>
+
+## Error Handling
+
+The service gracefully handles errors by:
+
+1. **Catching exceptions** during streaming
+2. **Sending error messages** as visible text deltas
+3. **Closing the stream** properly
+
+```typescript
+// From genai-agent-service.ts:311-324
+catch (error) {
+  console.error('Error streaming response:', error);
+
+  // Send error as text so it's visible in the chat UI
+  const errorMessage = error instanceof Error ? error.message : String(error);
+  this.sendSSEChunks(controller, {
+    type: 'text-delta',
+    id: 'text-1',
+    delta: `❌ System Error: ${errorMessage}`
+  });
+
+  this.sendEndEvents(controller);
+  controller.close();
+}
+```
+
+## Performance Considerations
+
+### Streaming Benefits
+
+- **Lower Time-to-First-Byte**: Users see responses immediately
+- **Better UX**: Progressive rendering feels faster than waiting
+- **Reduced memory**: Chunks are processed and discarded
+
+### Buffer Management
+
+```typescript
+// The service maintains a text buffer to handle accumulated text
+let textBuffer = '';
+
+// Each new chunk is compared to the buffer
+if (delta.startsWith(textBuffer)) {
+  delta = delta.slice(textBuffer.length);
+}
+
+textBuffer += delta;
+```
+
+## Next Steps
+
+- Learn about [Tool Calling](/concepts/tool-calling) during streaming
+- Check the [GenAIAgentService API Reference](/api/genai-agent-service)
+- Explore practical [Guides](/guides/nextjs-integration) for implementation examples

@@ -1,0 +1,304 @@
+---
+title: OllamaModel
+description: Custom LLM implementation for integrating local and cloud Ollama models with Google ADK
+---
+
+## Overview
+
+The `OllamaModel` class extends `BaseLlm` from Google ADK to provide seamless integration with Ollama models. It enables you to use both local and cloud-hosted Ollama models in your ADK agents with full support for streaming, tool calling, and standard LLM operations.
+
+**Key Features:**
+- Streaming and non-streaming response modes
+- Tool/function calling support
+- Compatible with both local and cloud Ollama deployments
+- Automatic message format conversion between ADK and Ollama
+- JSON schema sanitization for tool definitions
+
+## Installation
+
+```bash
+npm install adk-ollama-ts
+```
+
+## Constructor
+
+<ParamField name="modelName" type="string" default="qwen3:0.6b">
+  The Ollama model identifier to use (e.g., 'llama3', 'qwen3:0.6b', 'mistral')
+</ParamField>
+
+<ParamField name="baseURL" type="string" default="http://localhost:11434/v1">
+  The base URL for the Ollama API endpoint. Use 'http://localhost:11434/v1' for local deployments or your cloud endpoint URL.
+</ParamField>
+
+## Environment Variables
+
+<ParamField name="OLLAMA_API_KEY" type="string">
+  Optional API key for authenticating with cloud Ollama deployments. Not required for local installations.
+</ParamField>
+
+## Methods
+
+### generateContentAsync()
+
+Generates content asynchronously with support for streaming responses and tool calling.
+
+```typescript
+async *generateContentAsync(
+  llmRequest: LlmRequest,
+  stream: boolean = true
+): AsyncGenerator<LlmResponse, void>
+```
+
+<ParamField name="llmRequest" type="LlmRequest" required>
+  The ADK request object containing:
+  - `contents`: Array of conversation messages
+  - `config.tools`: Optional tool declarations for function calling
+</ParamField>
+
+<ParamField name="stream" type="boolean" default={true}>
+  Whether to stream the response chunks or return the complete response at once
+</ParamField>
+
+<ResponseField name="return" type="AsyncGenerator<LlmResponse, void>">
+  An async generator yielding response chunks. Each `LlmResponse` contains:
+  
+  <Expandable title="LlmResponse properties">
+    <ResponseField name="content" type="Content">
+      The response content with:
+      - `role`: Always 'model' for assistant responses
+      - `parts`: Array of response parts (text or function calls)
+    </ResponseField>
+    
+    <ResponseField name="partial" type="boolean">
+      `true` for streaming chunks, `false` or undefined for complete responses
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+### connect()
+
+Not supported for OllamaModel. Throws an error if called.
+
+```typescript
+connect(): Promise<BaseLlmConnection>
+```
+
+## Private Methods
+
+These methods are used internally and not part of the public API:
+
+- **convertToOllamaMessages()** - Converts ADK Content format to Ollama message format
+- **sanitizeSchema()** - Sanitizes JSON schemas by converting capitalized types to lowercase
+
+## Type Definitions
+
+The following types are used by OllamaModel:
+
+```typescript
+interface ToolDeclaration {
+  name?: string;
+  description?: string;
+  parameters?: JSONSchema;
+}
+
+interface FunctionCall {
+  name: string;
+  args: Record<string, unknown>;
+}
+
+interface JSONSchema {
+  type?: string;
+  properties?: Record<string, JSONSchema>;
+  [key: string]: unknown;
+}
+```
+
+## Usage Examples
+
+### Basic Usage with Local Ollama
+
+```typescript
+import { OllamaModel } from 'adk-ollama-ts';
+
+// Create model instance (uses defaults for local Ollama)
+const model = new OllamaModel('llama3');
+
+// Generate a response
+const request = {
+  contents: [
+    {
+      role: 'user',
+      parts: [{ text: 'What is the capital of France?' }]
+    }
+  ]
+};
+
+for await (const chunk of model.generateContentAsync(request)) {
+  console.log(chunk.content.parts[0].text);
+}
+```
+
+### Using with Cloud Ollama
+
+```typescript
+import { OllamaModel } from 'adk-ollama-ts';
+
+// Set your API key in environment
+process.env.OLLAMA_API_KEY = 'your-api-key';
+
+// Create model with cloud endpoint
+const model = new OllamaModel(
+  'llama3',
+  'https://your-cloud-endpoint.com/v1'
+);
+
+const request = {
+  contents: [
+    {
+      role: 'user',
+      parts: [{ text: 'Explain quantum computing' }]
+    }
+  ]
+};
+
+for await (const chunk of model.generateContentAsync(request)) {
+  if (chunk.content.parts[0].text) {
+    process.stdout.write(chunk.content.parts[0].text);
+  }
+}
+```
+
+### Non-Streaming Mode
+
+```typescript
+import { OllamaModel } from 'adk-ollama-ts';
+
+const model = new OllamaModel('qwen3:0.6b');
+
+const request = {
+  contents: [
+    {
+      role: 'user',
+      parts: [{ text: 'Write a haiku about coding' }]
+    }
+  ]
+};
+
+// Pass false for non-streaming
+for await (const response of model.generateContentAsync(request, false)) {
+  console.log(response.content.parts[0].text);
+  // Full response received at once
+}
+```
+
+### Using with ADK Agent
+
+```typescript
+import { LlmAgent } from '@google/adk';
+import { OllamaModel } from 'adk-ollama-ts';
+
+const model = new OllamaModel('llama3');
+
+const agent = new LlmAgent({
+  model: model,
+  name: 'MyAgent',
+  description: 'A helpful assistant',
+  tools: [] // Add your tools here
+});
+
+const response = await agent.runAsync({
+  input: 'Help me plan a vacation'
+});
+
+console.log(response.output);
+```
+
+### Tool Calling Example
+
+```typescript
+import { OllamaModel } from 'adk-ollama-ts';
+import { BaseTool } from '@google/adk';
+
+// Define a tool
+const weatherTool = {
+  functionDeclarations: [
+    {
+      name: 'get_weather',
+      description: 'Get the current weather for a location',
+      parameters: {
+        type: 'object',
+        properties: {
+          location: {
+            type: 'string',
+            description: 'City name'
+          }
+        },
+        required: ['location']
+      }
+    }
+  ]
+};
+
+const model = new OllamaModel('llama3');
+
+const request = {
+  contents: [
+    {
+      role: 'user',
+      parts: [{ text: 'What\'s the weather in Paris?' }]
+    }
+  ],
+  config: {
+    tools: [weatherTool]
+  }
+};
+
+for await (const chunk of model.generateContentAsync(request)) {
+  const parts = chunk.content.parts;
+  
+  for (const part of parts) {
+    if ('functionCall' in part) {
+      console.log('Tool called:', part.functionCall.name);
+      console.log('Arguments:', part.functionCall.args);
+      // Execute the tool and add response to conversation
+    } else if ('text' in part) {
+      console.log('Response:', part.text);
+    }
+  }
+}
+```
+
+## Model Compatibility
+
+OllamaModel works with any model available in Ollama, including:
+
+- **llama3** - Meta's Llama 3 models
+- **qwen3:0.6b** - Lightweight Qwen model (default)
+- **mistral** - Mistral AI models
+- **codellama** - Code-specialized models
+- **gemma** - Google's Gemma models
+
+Check [Ollama's model library](https://ollama.com/library) for the full list of available models.
+
+## Error Handling
+
+```typescript
+import { OllamaModel } from 'adk-ollama-ts';
+
+const model = new OllamaModel('llama3');
+
+try {
+  for await (const chunk of model.generateContentAsync(request)) {
+    // Process chunks
+  }
+} catch (error) {
+  console.error('Generation failed:', error.message);
+  // Handle connection errors, model not found, etc.
+}
+```
+
+## See Also
+
+- [GenAIAgentService](/api/genai-agent-service) - Service for Next.js API routes
+- [MockModel](/api/mock-model) - Testing implementation
+- [Types](/api/types) - Type definitions and interfaces

@@ -1,0 +1,231 @@
+---
+title: 'Using Local Ollama Models'
+description: 'Learn how to set up and use local Ollama models with ADK Utils for development without API costs'
+---
+
+# Using Local Ollama Models
+
+Local Ollama models are perfect for development as they allow you to test and iterate without incurring API costs. This guide will walk you through setting up and using local Ollama models with ADK Utils.
+
+## Why Use Local Models?
+
+- **Zero API costs** during development
+- **Fast iteration** without network latency
+- **Privacy** - your data never leaves your machine
+- **Offline development** - no internet required
+
+## Setup Process
+
+<Steps>
+  <Step title="Install Ollama">
+    Download and install Ollama from [https://ollama.com](https://ollama.com)
+    
+    <CodeGroup>
+    ```bash macOS
+    brew install ollama
+    ```
+    
+    ```bash Linux
+    curl -fsSL https://ollama.com/install.sh | sh
+    ```
+    
+    ```bash Windows
+    # Download from https://ollama.com/download
+    ```
+    </CodeGroup>
+  </Step>
+
+  <Step title="Start Ollama Service">
+    Start the Ollama service on your machine:
+    
+    ```bash
+    ollama serve
+    ```
+    
+    The service will run at `http://localhost:11434` by default.
+  </Step>
+
+  <Step title="Pull a Model">
+    Download a model to use locally. We recommend starting with a smaller model:
+    
+    ```bash
+    # Small, fast model (600MB)
+    ollama pull qwen3:0.6b
+    
+    # Or a slightly larger model with better performance (350MB)
+    ollama pull qwen2.5:0.5b
+    ```
+  </Step>
+
+  <Step title="Verify Installation">
+    Check that your model is available:
+    
+    ```bash
+    ollama list
+    ```
+    
+    You should see your downloaded model in the list.
+  </Step>
+</Steps>
+
+## Creating an Agent with Local Ollama
+
+Once Ollama is running locally, you can create an ADK agent that uses your local model:
+
+```typescript
+import { OllamaModel } from '@yagolopez/adk-utils';
+import { LlmAgent } from '@google/adk';
+
+// Create an agent with a local Ollama model
+const agent = new LlmAgent({
+  name: 'LocalAgent',
+  model: new OllamaModel('qwen3:0.6b', 'http://localhost:11434/v1'),
+  description: 'A helpful assistant running on a local model',
+  instruction: `You are a helpful assistant. Answer questions clearly and concisely.`,
+});
+
+// Use the agent
+const response = await agent.generateContentAsync({
+  contents: [{
+    role: 'user',
+    parts: [{ text: 'What is TypeScript?' }]
+  }]
+});
+
+for await (const chunk of response) {
+  console.log(chunk.content?.parts?.[0]?.text);
+}
+```
+
+## Complete Example with Tools
+
+Here's a more advanced example showing an agent with function calling capabilities:
+
+```typescript
+import { OllamaModel } from '@yagolopez/adk-utils';
+import { LlmAgent, Tool } from '@google/adk';
+
+// Define a simple tool
+class WeatherTool extends Tool {
+  name = 'get_weather';
+  description = 'Get the current weather for a location';
+  
+  async runAsync({ args }) {
+    const location = args.location as string;
+    // Simulate weather data
+    return {
+      location,
+      temperature: 72,
+      condition: 'sunny'
+    };
+  }
+  
+  _getDeclaration() {
+    return {
+      name: this.name,
+      description: this.description,
+      parameters: {
+        type: 'object',
+        properties: {
+          location: {
+            type: 'string',
+            description: 'The city name'
+          }
+        },
+        required: ['location']
+      }
+    };
+  }
+}
+
+// Create agent with tools
+const agent = new LlmAgent({
+  name: 'WeatherAgent',
+  model: new OllamaModel('qwen3:0.6b', 'http://localhost:11434/v1'),
+  description: 'Weather information assistant',
+  instruction: 'You help users get weather information.',
+  tools: [new WeatherTool()]
+});
+```
+
+## Available Local Models
+
+Here are some recommended models for local development:
+
+| Model | Size | Best For |
+|-------|------|----------|
+| `qwen3:0.6b` | 600MB | Fast testing, limited resources |
+| `qwen2.5:0.5b` | 350MB | Quick responses, basic tasks |
+| `llama3.2:1b` | 1.3GB | Better quality, still fast |
+| `llama3.2:3b` | 2.0GB | High quality, needs more RAM |
+| `phi3:mini` | 2.3GB | Microsoft's efficient model |
+
+<Note>
+Smaller models (0.5b-1b parameters) are perfect for development and testing. They respond quickly and use minimal resources.
+</Note>
+
+## Troubleshooting
+
+### Ollama Service Not Running
+
+**Error**: `Failed to connect to http://localhost:11434`
+
+**Solution**: Make sure Ollama is running:
+```bash
+ollama serve
+```
+
+### Model Not Found
+
+**Error**: `model 'qwen3:0.6b' not found`
+
+**Solution**: Pull the model first:
+```bash
+ollama pull qwen3:0.6b
+```
+
+### Port Already in Use
+
+**Error**: `address already in use`
+
+**Solution**: Check if Ollama is already running:
+```bash
+ps aux | grep ollama
+```
+
+Or specify a different port:
+```bash
+OLLAMA_HOST=0.0.0.0:11435 ollama serve
+```
+
+Then update your code:
+```typescript
+const model = new OllamaModel('qwen3:0.6b', 'http://localhost:11435/v1');
+```
+
+### Slow Responses
+
+**Issue**: Model responses are slow
+
+**Solutions**:
+- Use a smaller model (e.g., `qwen2.5:0.5b`)
+- Ensure you have enough RAM available
+- Close other resource-intensive applications
+- Consider using GPU acceleration if available
+
+## Performance Tips
+
+<Tip>
+**Development workflow**: Use local models during development for fast iteration, then switch to cloud models or more powerful models for production.
+</Tip>
+
+1. **Start small**: Begin with `qwen3:0.6b` or `qwen2.5:0.5b`
+2. **Monitor resources**: Use `top` or Activity Monitor to check RAM usage
+3. **Keep models loaded**: Ollama keeps recently used models in memory for faster responses
+4. **Use streaming**: Enable streaming for better user experience with longer responses
+
+## Next Steps
+
+- Learn about [cloud-hosted Ollama models](/guides/ollama-cloud) for production
+- Integrate with [Next.js applications](/guides/nextjs-integration)
+- Set up [testing with MockModel](/guides/testing-with-mock) for unit tests

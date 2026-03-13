@@ -1,0 +1,74 @@
+---
+title: Installation
+description: Install ADK Utils and its peer dependencies
+---
+
+## Install the Package
+
+You can install `@yagolopez/adk-utils` using your preferred package manager:
+
+<CodeGroup>
+
+```bash npm
+npm install @yagolopez/adk-utils
+```
+
+```bash yarn
+yarn add @yagolopez/adk-utils
+```
+
+```bash pnpm
+pnpm add @yagolopez/adk-utils
+```
+
+</CodeGroup>
+
+## Peer Dependencies
+
+Depending on your use case, you'll need to install the following peer dependencies:
+
+<CodeGroup>
+
+```bash npm
+npm install @google/adk @google/genai ai ollama
+```
+
+```bash yarn
+yarn add @google/adk @google/genai ai ollama
+```
+
+```bash pnpm
+pnpm add @google/adk @google/genai ai ollama
+```
+
+</CodeGroup>
+
+<Note>
+**Use the latest versions** of these packages to avoid version conflicts and compatibility issues.
+</Note>
+
+### What Each Dependency Does
+
+- **`@google/adk`** - Google Agent Development Kit for creating AI agents
+- **`@google/genai`** - Google Generative AI SDK for AI model interactions
+- **`ai`** - Vercel AI SDK for building AI-powered applications
+- **`ollama`** - JavaScript client for Ollama to interact with local and cloud models
+
+## Using Local Ollama Models
+
+If you plan to use local Ollama models during development, you'll need to:
+
+1. **Install Ollama** on your machine
+2. **Start the Ollama service** locally
+
+<Card title="Download Ollama" icon="download" href="https://ollama.com">
+  Get Ollama for macOS, Linux, or Windows
+</Card>
+
+<Tip>
+Local Ollama models are very convenient during development time to save API tokens and costs.
+</Tip>
+
+## Next Steps
+
+Once you've installed the package and dependencies, head over to the [Quick Start](/quickstart) guide to create your first agent.

@@ -1,0 +1,575 @@
+---
+title: 'Tool Calling'
+description: 'Function calling and tool execution in ADK Utils'
+---
+
+## Overview
+
+Tool calling (also known as function calling) allows LLMs to execute external functions to retrieve information or perform actions. ADK Utils provides full support for tool calling with both local Ollama models and cloud providers.
+
+## What is Function Calling?
+
+Function calling enables LLMs to:
+
+1. **Recognize when to use tools**: The model decides if a tool is needed
+2. **Generate structured arguments**: The model creates valid JSON arguments
+3. **Execute external code**: Your tools run with the generated arguments
+4. **Use tool results**: The model incorporates results into its response
+
+### Example Flow
+
+```
+User: "What's the weather in Paris?"
+  ↓
+Model: [Requests tool] get_weather(city: "Paris")
+  ↓
+Tool: Executes and returns {temp: 18, condition: "sunny"}
+  ↓
+Model: "The weather in Paris is sunny with a temperature of 18°C."
+```
+
+<Info>
+  The LLM never actually calls the function—it only generates a **request** to call it. Your code executes the function and returns the result.
+</Info>
+
+## Defining Tools with ADK
+
+### Tool Declaration Format
+
+ADK uses a standardized format for tool declarations:
+
+```typescript
+import type { FunctionDeclaration } from '@google/genai';
+
+const getWeatherDeclaration: FunctionDeclaration = {
+  name: 'get_weather',
+  description: 'Get the current weather for a city',
+  parameters: {
+    type: 'object',
+    properties: {
+      city: {
+        type: 'string',
+        description: 'The city name',
+      },
+      units: {
+        type: 'string',
+        enum: ['celsius', 'fahrenheit'],
+        description: 'Temperature units',
+      },
+    },
+    required: ['city'],
+  },
+};
+```
+
+### Creating ADK Tools
+
+ADK provides a `BaseTool` class for creating executable tools:
+
+```typescript
+import { BaseTool } from '@google/adk';
+
+class WeatherTool extends BaseTool {
+  constructor() {
+    super({
+      name: 'get_weather',
+      description: 'Get the current weather for a city',
+      parameters: {
+        type: 'object',
+        properties: {
+          city: { type: 'string', description: 'The city name' },
+          units: {
+            type: 'string',
+            enum: ['celsius', 'fahrenheit'],
+            description: 'Temperature units',
+          },
+        },
+        required: ['city'],
+      },
+    });
+  }
+
+  async runAsync({ args }: { args: Record<string, unknown> }) {
+    const { city, units = 'celsius' } = args;
+    
+    // In a real implementation, call a weather API
+    // For demo purposes, return mock data
+    return {
+      city,
+      temperature: 18,
+      condition: 'sunny',
+      units,
+    };
+  }
+}
+```
+
+### Using Tools with Agents
+
+```typescript
+import { LlmAgent } from '@google/adk';
+import { OllamaModel } from '@yagolopez/adk-utils';
+
+const weatherTool = new WeatherTool();
+
+const agent = new LlmAgent({
+  name: 'WeatherAgent',
+  model: new OllamaModel('qwen2.5:0.5b', 'http://localhost:11434/v1'),
+  description: 'Agent that can check weather',
+  instruction: 'You are a helpful weather assistant.',
+  tools: [weatherTool], // Register the tool
+});
+```
+
+## How OllamaModel Handles Tool Calls
+
+### Schema Sanitization
+
+Ollama expects lowercase JSON schema types, but ADK often uses uppercase (e.g., `STRING`, `OBJECT`). OllamaModel automatically converts these:
+
+```typescript
+// From ollama-model.ts:240-265
+private sanitizeSchema(schema: JSONSchema | undefined): JSONSchema | undefined {
+  if (!schema || typeof schema !== 'object') return schema;
+  
+  const newSchema = { ...schema };
+  
+  // Convert types to lowercase
+  if (newSchema.type) {
+    newSchema.type = newSchema.type.toLowerCase();
+  }
+
+  // Recursively sanitize nested properties
+  if (newSchema.properties && typeof newSchema.properties === 'object') {
+    const newProps: Record<string, JSONSchema> = {};
+    for (const [key, value] of Object.entries(newSchema.properties)) {
+      newProps[key] = this.sanitizeSchema(value) as JSONSchema;
+    }
+    newSchema.properties = newProps;
+  }
+
+  return newSchema;
+}
+```
+
+<Note>
+  Schema sanitization happens automatically. You can define tools using either uppercase (`STRING`) or lowercase (`string`) types.
+</Note>
+
+### Tool Declaration Extraction
+
+OllamaModel extracts tool declarations from ADK's tool format:
+
+```typescript
+// From ollama-model.ts:68-93
+// Prepare tools if available in the request
+let tools: OllamaTool[] | undefined;
+if (llmRequest.config?.tools) {
+  const declarations = llmRequest.config.tools.flatMap((t: unknown) => {
+    // Handle both ADK Tool format and custom ToolConfig format
+    if (typeof t === 'object' && t !== null) {
+      if ('functionDeclarations' in t && Array.isArray(t.functionDeclarations)) {
+        return t.functionDeclarations as ToolDeclaration[];
+      }
+      if ('function_declarations' in t && Array.isArray(t.function_declarations)) {
+        return t.function_declarations as ToolDeclaration[];
+      }
+    }
+    return [];
+  });
+  
+  if (declarations.length > 0) {
+    tools = declarations
+      .filter((decl): decl is ToolDeclaration & { name: string } => !!decl.name)
+      .map((decl) => ({
+        type: 'function',
+        function: {
+          name: decl.name,
+          description: decl.description || '',
+          parameters: this.sanitizeSchema(decl.parameters),
+        },
+      }));
+  }
+}
+```
+
+### Handling Tool Calls in Streaming
+
+When the model requests a tool call, OllamaModel converts it to ADK's format:
+
+```typescript
+// From ollama-model.ts:112-128
+for await (const part of response) {
+  // Check for tool calls
+  if (part.message && part.message.tool_calls) {
+    const toolCallParts = part.message.tool_calls.map((tc) => ({
+      functionCall: {
+        name: tc.function.name,
+        args: tc.function.arguments,
+      },
+    } as Part));
+
+    yield {
+      content: {
+        role: 'model',
+        parts: toolCallParts,
+      },
+      partial: false,
+    } as LlmResponse;
+  }
+  
+  // Handle text content...
+}
+```
+
+## Tool Execution in GenAIAgentService
+
+### Finding and Executing Tools
+
+The service automatically executes tools when the model requests them:
+
+```typescript
+// From genai-agent-service.ts:176-194
+private findToolByName(name: string): BaseTool | undefined {
+  const tool = this.tools.find((t: ToolUnion) => 
+    this.hasName(t) && t.name === name
+  );
+  return tool ? (tool as BaseTool) : undefined;
+}
+
+private async executeTool(
+  tool: BaseTool,
+  args: Record<string, unknown>
+): Promise<Record<string, unknown>> {
+  try {
+    return await tool.runAsync({
+      args,
+      toolContext: {} as unknown as ToolContext
+    }) as Record<string, unknown>;
+  } catch (e) {
+    return { error: String(e) };
+  }
+}
+```
+
+### Processing Multiple Tool Calls
+
+The service handles parallel tool execution:
+
+```typescript
+// From genai-agent-service.ts:199-225
+private async processToolCalls(functionCalls: Part[]): Promise<Part[]> {
+  // Map each call to a promise
+  const toolPromises = functionCalls.map(async (callPart) => {
+    if (!callPart.functionCall) return null;
+
+    const call = callPart.functionCall;
+    if (!call.name) return null;
+    
+    const tool = this.findToolByName(call.name);
+    let toolResult: Record<string, unknown> = { error: 'Tool not found' };
+
+    if (tool) {
+      toolResult = await this.executeTool(
+        tool,
+        (call.args || {}) as Record<string, unknown>
+      );
+    }
+    
+    return {
+      functionResponse: {
+        name: call.name,
+        response: {
+          name: call.name,
+          content: toolResult
+        }
+      }
+    } as Part;
+  });
+  
+  // Execute in parallel and filter out nulls
+  const results = await Promise.all(toolPromises);
+  return results.filter((part): part is Part => part !== null);
+}
+```
+
+<Tip>
+  Tool calls are executed in **parallel** for better performance. If the model requests multiple tools, they all run simultaneously.
+</Tip>
+
+## Complete Example
+
+Here's a full example with a weather tool and a calculator tool:
+
+```typescript
+import { LlmAgent, BaseTool } from '@google/adk';
+import { GenAIAgentService, OllamaModel } from '@yagolopez/adk-utils';
+
+// Define Weather Tool
+class WeatherTool extends BaseTool {
+  constructor() {
+    super({
+      name: 'get_weather',
+      description: 'Get current weather for a city',
+      parameters: {
+        type: 'object',
+        properties: {
+          city: { type: 'string', description: 'City name' },
+        },
+        required: ['city'],
+      },
+    });
+  }
+
+  async runAsync({ args }: { args: Record<string, unknown> }) {
+    const city = args.city as string;
+    // In production, call a real weather API
+    return {
+      city,
+      temperature: 18,
+      condition: 'sunny',
+      humidity: 65,
+    };
+  }
+}
+
+// Define Calculator Tool
+class CalculatorTool extends BaseTool {
+  constructor() {
+    super({
+      name: 'calculate',
+      description: 'Perform arithmetic operations',
+      parameters: {
+        type: 'object',
+        properties: {
+          operation: {
+            type: 'string',
+            enum: ['add', 'subtract', 'multiply', 'divide'],
+            description: 'The operation to perform',
+          },
+          a: { type: 'number', description: 'First number' },
+          b: { type: 'number', description: 'Second number' },
+        },
+        required: ['operation', 'a', 'b'],
+      },
+    });
+  }
+
+  async runAsync({ args }: { args: Record<string, unknown> }) {
+    const { operation, a, b } = args as {
+      operation: 'add' | 'subtract' | 'multiply' | 'divide';
+      a: number;
+      b: number;
+    };
+
+    const operations = {
+      add: a + b,
+      subtract: a - b,
+      multiply: a * b,
+      divide: b !== 0 ? a / b : null,
+    };
+
+    return {
+      operation,
+      result: operations[operation],
+    };
+  }
+}
+
+// Create agent with tools
+const agent = new LlmAgent({
+  name: 'MultiToolAgent',
+  model: new OllamaModel('qwen2.5:0.5b', 'http://localhost:11434/v1'),
+  description: 'Agent with weather and calculator tools',
+  instruction: `You are a helpful assistant with access to weather data and a calculator.
+    Use the get_weather tool to check weather and the calculate tool for math.`,
+  tools: [
+    new WeatherTool(),
+    new CalculatorTool(),
+  ],
+});
+
+// Use in an API route
+export async function POST(req: Request) {
+  const { messages } = await req.json();
+  const service = new GenAIAgentService(agent);
+  
+  if (!service.validateMessages(messages)) {
+    return GenAIAgentService.createErrorResponse('Invalid messages', 400);
+  }
+  
+  return service.createStreamingResponse(messages);
+}
+```
+
+## Testing Tool Calls
+
+From the test suite, here's how tool calls are validated:
+
+```typescript
+// From ollama-model.test.ts:112-168
+it('should handle tool calls in streaming response', async () => {
+  const mockResponse = (async function* () {
+    yield {
+      message: {
+        tool_calls: [{
+          function: {
+            name: 'get_weather',
+            arguments: { city: 'Paris' }
+          }
+        }]
+      }
+    };
+  })();
+  
+  mockChat.mockReturnValue(mockResponse);
+
+  const request = {
+    contents: [{ role: 'user', parts: [{ text: 'Weather in Paris?' }] }],
+    config: {
+      tools: [{
+        functionDeclarations: [{
+          name: 'get_weather',
+          description: 'Get weather',
+          parameters: {
+            type: 'OBJECT', // Uppercase - will be sanitized
+            properties: {
+              city: { type: 'STRING' } // Uppercase - will be sanitized
+            }
+          }
+        }]
+      }]
+    }
+  } as unknown as LlmRequest;
+
+  const generator = model.generateContentAsync(request, true);
+  const results: LlmResponse[] = [];
+
+  for await (const result of generator) {
+    results.push(result);
+  }
+
+  // Verify tool was called with sanitized schema
+  expect(mockChat).toHaveBeenCalledWith(expect.objectContaining({
+    tools: expect.arrayContaining([
+      expect.objectContaining({
+        type: 'function',
+        function: expect.objectContaining({
+          name: 'get_weather',
+          parameters: expect.objectContaining({
+            type: 'object', // Lowercase after sanitization
+            properties: { city: { type: 'string' } } // Lowercase
+          })
+        })
+      })
+    ])
+  }));
+
+  // Verify the tool call was returned correctly
+  expect(results[0].content?.parts?.[0].functionCall).toEqual({
+    name: 'get_weather',
+    args: { city: 'Paris' }
+  });
+});
+```
+
+## Tool Response Format
+
+When a tool executes, the result is added back to the conversation:
+
+```typescript
+// ADK Format
+{
+  role: 'tool',
+  parts: [{
+    functionResponse: {
+      name: 'get_weather',
+      response: {
+        name: 'get_weather',
+        content: {
+          temperature: 18,
+          condition: 'sunny'
+        }
+      }
+    }
+  }]
+}
+
+// Converted to Ollama Format
+{
+  role: 'tool',
+  content: '{"temperature":18,"condition":"sunny"}'
+}
+```
+
+## Best Practices
+
+### 1. **Clear Descriptions**
+
+Help the model understand when to use each tool:
+
+```typescript
+// Good
+description: 'Get the current weather conditions for a specific city'
+
+// Bad
+description: 'Weather'
+```
+
+### 2. **Validate Arguments**
+
+Always validate tool arguments before executing:
+
+```typescript
+async runAsync({ args }: { args: Record<string, unknown> }) {
+  if (typeof args.city !== 'string' || !args.city.trim()) {
+    return { error: 'Invalid city name' };
+  }
+  
+  // Execute tool...
+}
+```
+
+### 3. **Handle Errors Gracefully**
+
+```typescript
+async runAsync({ args }: { args: Record<string, unknown> }) {
+  try {
+    const result = await someAsyncOperation(args);
+    return result;
+  } catch (error) {
+    return {
+      error: error instanceof Error ? error.message : 'Unknown error'
+    };
+  }
+}
+```
+
+### 4. **Use Enums for Limited Options**
+
+```typescript
+parameters: {
+  type: 'object',
+  properties: {
+    units: {
+      type: 'string',
+      enum: ['celsius', 'fahrenheit'], // Limits valid values
+      description: 'Temperature units'
+    }
+  }
+}
+```
+
+## Limitations
+
+<Note>
+  - **Model capability**: Not all Ollama models support tool calling well. Models like `qwen2.5`, `llama3.1`, and `mistral` have good tool calling support.
+  - **Max turns**: The service limits conversations to 5 turns to prevent infinite loops.
+  - **Tool complexity**: Very complex tools with deeply nested parameters may confuse smaller models.
+</Note>
+
+## Next Steps
+
+- Review [Streaming Architecture](/concepts/streaming) to understand how tool calls work during streaming
+- Check the [GenAIAgentService API Reference](/api/genai-agent-service)
+- Explore practical [Guides](/guides/nextjs-integration) for implementation examples

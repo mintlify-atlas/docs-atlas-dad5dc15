@@ -1,0 +1,461 @@
+---
+title: GenAIAgentService
+description: Service class for handling ADK agent interactions with streaming support in Next.js API routes
+---
+
+## Overview
+
+The `GenAIAgentService` class provides a modular, testable structure for implementing streaming AI chat APIs with Google ADK agents. It handles message transformation, tool execution, and Server-Sent Events (SSE) streaming, making it ideal for Next.js API routes and other server environments.
+
+**Key Features:**
+- Automatic multi-turn conversation handling with tool execution
+- Server-Sent Events (SSE) streaming for real-time responses
+- Message format transformation between Vercel AI SDK and ADK
+- Parallel tool execution for improved performance
+- Comprehensive error handling and recovery
+- Built-in deduplication for accumulated text responses
+
+## Installation
+
+```bash
+npm install adk-ollama-ts
+```
+
+## Constructor
+
+```typescript
+new GenAIAgentService(agent: LlmAgent)
+```
+
+<ParamField name="agent" type="LlmAgent" required>
+  An initialized ADK agent instance with:
+  - `canonicalModel`: The LLM model to use (OllamaModel, MockModel, or any BaseLlm)
+  - `tools`: Optional array of tools the agent can use
+  - Other agent configuration
+</ParamField>
+
+## Properties
+
+<ResponseField name="MAX_TURNS" type="number" default={5}>
+  Maximum number of conversation turns to prevent infinite loops when tools call each other
+</ResponseField>
+
+## Public Methods
+
+### validateMessages()
+
+Validates that the incoming messages array is properly formatted.
+
+```typescript
+validateMessages(messages: UIMessage[] | undefined): messages is UIMessage[]
+```
+
+<ParamField name="messages" type="UIMessage[] | undefined" required>
+  The messages array to validate
+</ParamField>
+
+<ResponseField name="return" type="boolean">
+  `true` if messages is a non-empty array, `false` otherwise
+</ResponseField>
+
+### transformMessagesToContents()
+
+Transforms Vercel AI SDK UIMessage format to ADK Content format.
+
+```typescript
+transformMessagesToContents(messages: UIMessage[]): Content[]
+```
+
+<ParamField name="messages" type="UIMessage[]" required>
+  Array of messages in Vercel AI SDK format with:
+  - `role`: 'user' or 'assistant'
+  - `parts`: Array of message parts
+</ParamField>
+
+<ResponseField name="return" type="Content[]">
+  Array of ADK Content objects with:
+  - `role`: 'user' or 'model'
+  - `parts`: Array of text parts
+</ResponseField>
+
+### formatToolsForGenAI()
+
+Formats agent tools to be compatible with GenAI's expected tool format.
+
+```typescript
+formatToolsForGenAI(): FormattedTool[]
+```
+
+<ResponseField name="return" type="FormattedTool[]">
+  Array of formatted tools with `functionDeclarations` property
+  
+  <Expandable title="FormattedTool structure">
+    <ResponseField name="functionDeclarations" type="GenAIFunctionDeclaration[]">
+      Array of function declarations, each containing:
+      - `name`: Tool name
+      - `description`: Tool description
+      - `parameters`: JSON schema for tool parameters
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+### createStreamingResponse()
+
+Creates a streaming Response object using Server-Sent Events (SSE) for the API.
+
+```typescript
+createstreamingResponse(messages: UIMessage[]): Response
+```
+
+<ParamField name="messages" type="UIMessage[]" required>
+  Array of conversation messages in Vercel AI SDK format
+</ParamField>
+
+<ResponseField name="return" type="Response">
+  A Response object with:
+  - Content-Type: `text/event-stream`
+  - Cache-Control: `no-cache`
+  - Connection: `keep-alive`
+  
+  The response streams SSE chunks containing AI-generated content and tool execution results.
+</ResponseField>
+
+### createErrorResponse() (static)
+
+Creates a standardized error response.
+
+```typescript
+static createErrorResponse(
+  message: string,
+  status: number,
+  details?: string
+): Response
+```
+
+<ParamField name="message" type="string" required>
+  The main error message
+</ParamField>
+
+<ParamField name="status" type="number" required>
+  HTTP status code (e.g., 400, 500)
+</ParamField>
+
+<ParamField name="details" type="string">
+  Optional additional error details
+</ParamField>
+
+<ResponseField name="return" type="Response">
+  A Response object with JSON body containing `error` and optional `details` fields
+</ResponseField>
+
+## SSE Chunk Format
+
+The service streams data using Server-Sent Events with the following chunk types:
+
+<ResponseField name="SSEChunk" type="object">
+  <Expandable title="Chunk types and properties">
+    <ResponseField name="type" type="string" required>
+      The event type:
+      - `start` - Stream initialization
+      - `start-step` - Beginning of a processing step
+      - `text-start` - Beginning of text generation
+      - `text-delta` - Incremental text chunk
+      - `text-end` - End of text generation
+      - `finish-step` - End of a processing step
+      - `finish` - Stream completion
+    </ResponseField>
+    
+    <ResponseField name="id" type="string">
+      Identifier for text chunks (e.g., 'text-1')
+    </ResponseField>
+    
+    <ResponseField name="delta" type="string">
+      The incremental text content for `text-delta` events
+    </ResponseField>
+    
+    <ResponseField name="error" type="string">
+      Error message if an error occurred
+    </ResponseField>
+    
+    <ResponseField name="finishReason" type="string">
+      Reason for stream completion (e.g., 'stop')
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+### Example SSE Stream
+
+```text
+data: {"type":"start"}
+
+data: {"type":"start-step"}
+
+data: {"type":"text-start","id":"text-1"}
+
+data: {"type":"text-delta","id":"text-1","delta":"Hello"}
+
+data: {"type":"text-delta","id":"text-1","delta":" world"}
+
+data: {"type":"text-end","id":"text-1"}
+
+data: {"type":"finish-step"}
+
+data: {"type":"finish","finishReason":"stop"}
+```
+
+## Usage Examples
+
+### Basic Next.js API Route
+
+```typescript
+import { NextRequest } from 'next/server';
+import { LlmAgent } from '@google/adk';
+import { OllamaModel, GenAIAgentService } from 'adk-ollama-ts';
+
+// Initialize model and agent
+const model = new OllamaModel('llama3');
+const agent = new LlmAgent({
+  model: model,
+  name: 'ChatAssistant',
+  description: 'A helpful AI assistant'
+});
+
+export async function POST(req: NextRequest) {
+  const { messages } = await req.json();
+  
+  // Create service instance
+  const service = new GenAIAgentService(agent);
+  
+  // Validate messages
+  if (!service.validateMessages(messages)) {
+    return GenAIAgentService.createErrorResponse(
+      'Invalid or empty messages array',
+      400
+    );
+  }
+  
+  // Return streaming response
+  return service.createStreamingResponse(messages);
+}
+```
+
+### With Tools Integration
+
+```typescript
+import { NextRequest } from 'next/server';
+import { LlmAgent, BaseTool } from '@google/adk';
+import { OllamaModel, GenAIAgentService } from 'adk-ollama-ts';
+
+// Define a custom tool
+class WeatherTool extends BaseTool {
+  name = 'get_weather';
+  description = 'Get current weather for a city';
+  
+  async runAsync({ args }: { args: { location: string } }) {
+    // Fetch weather data
+    const weather = await fetchWeather(args.location);
+    return { temperature: weather.temp, condition: weather.condition };
+  }
+  
+  _getDeclaration() {
+    return {
+      name: this.name,
+      description: this.description,
+      parameters: {
+        type: 'object',
+        properties: {
+          location: {
+            type: 'string',
+            description: 'City name'
+          }
+        },
+        required: ['location']
+      }
+    };
+  }
+}
+
+const model = new OllamaModel('llama3');
+const agent = new LlmAgent({
+  model: model,
+  name: 'WeatherAssistant',
+  description: 'Get weather information',
+  tools: [new WeatherTool()]
+});
+
+export async function POST(req: NextRequest) {
+  const { messages } = await req.json();
+  const service = new GenAIAgentService(agent);
+  
+  if (!service.validateMessages(messages)) {
+    return GenAIAgentService.createErrorResponse(
+      'Invalid messages',
+      400
+    );
+  }
+  
+  return service.createStreamingResponse(messages);
+}
+```
+
+### Error Handling
+
+```typescript
+import { NextRequest } from 'next/server';
+import { GenAIAgentService } from 'adk-ollama-ts';
+
+export async function POST(req: NextRequest) {
+  try {
+    const { messages } = await req.json();
+    
+    if (!messages) {
+      return GenAIAgentService.createErrorResponse(
+        'Missing messages field',
+        400,
+        'Request body must include a messages array'
+      );
+    }
+    
+    const service = new GenAIAgentService(agent);
+    
+    if (!service.validateMessages(messages)) {
+      return GenAIAgentService.createErrorResponse(
+        'Invalid messages format',
+        400
+      );
+    }
+    
+    return service.createStreamingResponse(messages);
+    
+  } catch (error) {
+    console.error('API Error:', error);
+    return GenAIAgentService.createErrorResponse(
+      'Internal server error',
+      500,
+      error instanceof Error ? error.message : 'Unknown error'
+    );
+  }
+}
+```
+
+### Client-Side Integration (React)
+
+```typescript
+import { useChat } from 'ai/react';
+
+export default function Chat() {
+  const { messages, input, handleInputChange, handleSubmit } = useChat({
+    api: '/api/chat',
+    streamMode: 'text',
+  });
+  
+  return (
+    <div>
+      <div>
+        {messages.map(m => (
+          <div key={m.id}>
+            <strong>{m.role}:</strong> {m.content}
+          </div>
+        ))}
+      </div>
+      
+      <form onSubmit={handleSubmit}>
+        <input
+          value={input}
+          onChange={handleInputChange}
+          placeholder="Say something..."
+        />
+        <button type="submit">Send</button>
+      </form>
+    </div>
+  );
+}
+```
+
+### Testing with MockModel
+
+```typescript
+import { LlmAgent } from '@google/adk';
+import { MockModel, GenAIAgentService } from 'adk-ollama-ts';
+
+describe('GenAIAgentService', () => {
+  it('should handle streaming responses', async () => {
+    const mockModel = new MockModel(
+      'test-model',
+      0,
+      ['Hello', ' from', ' mock']
+    );
+    
+    const agent = new LlmAgent({
+      model: mockModel,
+      name: 'TestAgent'
+    });
+    
+    const service = new GenAIAgentService(agent);
+    
+    const messages = [
+      {
+        role: 'user',
+        parts: [{ type: 'text', text: 'Hello' }]
+      }
+    ];
+    
+    const response = service.createStreamingResponse(messages);
+    const reader = response.body?.getReader();
+    
+    // Read and verify stream chunks
+    let chunk = await reader?.read();
+    expect(chunk?.done).toBe(false);
+  });
+});
+```
+
+## Type Definitions
+
+```typescript
+import type { Content, Part } from '@google/genai';
+import type { LlmAgent } from '@google/adk';
+import { UIMessage } from 'ai';
+
+interface StreamChunk {
+  content?: {
+    parts?: Part[];
+  };
+}
+
+interface SSEChunk {
+  type: string;
+  id?: string;
+  delta?: string;
+  error?: string;
+  finishReason?: string;
+}
+
+interface FormattedTool {
+  functionDeclarations: GenAIFunctionDeclaration[];
+}
+```
+
+## Conversation Flow
+
+The service handles multi-turn conversations automatically:
+
+1. **Initial Request** - User sends messages to API
+2. **Model Generation** - Agent generates response, may include tool calls
+3. **Tool Execution** - If tools are called, they execute in parallel
+4. **Tool Response** - Results are added to conversation history
+5. **Continuation** - Steps 2-4 repeat until no more tool calls (max 5 turns)
+6. **Final Response** - Stream completes with finish event
+
+## Performance Considerations
+
+- **Parallel Tool Execution**: Multiple tools execute simultaneously for faster responses
+- **Text Deduplication**: Handles Gemini-style accumulated text to avoid duplicates
+- **Stream Buffering**: Efficiently manages SSE chunks with minimal overhead
+- **Turn Limiting**: Prevents infinite loops with MAX_TURNS safety limit
+
+## See Also
+
+- [OllamaModel](/api/ollama-model) - Ollama LLM implementation
+- [MockModel](/api/mock-model) - Testing implementation
+- [Types](/api/types) - Type definitions and interfaces

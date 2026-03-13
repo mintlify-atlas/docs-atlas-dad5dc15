@@ -1,0 +1,76 @@
+{
+  "projectType": "sdk-library",
+  "projectName": "ADK Utils",
+  "projectDescription": "Utilities for developing TypeScript agents with Google Agent Development Kit (ADK) using local Ollama models and streaming support",
+  "theme": "palm",
+  "primaryColor": "#94cb04",
+  "lightColor": "#545454",
+  "darkColor": null,
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "installation",
+              "quickstart"
+            ]
+          },
+          {
+            "group": "Core Concepts",
+            "pages": [
+              "concepts/adk-integration",
+              "concepts/streaming",
+              "concepts/tool-calling"
+            ]
+          },
+          {
+            "group": "Guides",
+            "pages": [
+              "guides/ollama-local",
+              "guides/ollama-cloud",
+              "guides/nextjs-integration",
+              "guides/testing-with-mock",
+              "guides/playwright-testing"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "API Reference",
+        "groups": [
+          {
+            "group": "Core Classes",
+            "pages": [
+              "api/ollama-model",
+              "api/genai-agent-service",
+              "api/mock-model"
+            ]
+          },
+          {
+            "group": "Types",
+            "pages": [
+              "api/types"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "OllamaModel - Custom BaseLlm implementation for local and cloud Ollama models",
+    "GenAIAgentService - Modular service for agent interactions with SSE streaming",
+    "MockModel - Testing implementation without API costs or dependencies",
+    "Function calling support for LLM models with tool calling",
+    "Seamless integration with Vercel AI SDK and Google GenAI ecosystem",
+    "Native support for Server-Sent Events (SSE) streaming"
+  ],
+  "publicApiSurface": [
+    "OllamaModel",
+    "GenAIAgentService",
+    "MockModel"
+  ]
+}
